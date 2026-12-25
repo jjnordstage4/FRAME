@@ -29,6 +29,17 @@ jobs:
           toolchain: "1.98.1"
           components: rustfmt, clippy
 
+      - name: Install Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.22.x"
+          cache: false
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
       - name: Check formatting
         run: cargo fmt --all -- --check
 
@@ -38,5 +49,12 @@ jobs:
       - name: Build workspace
         run: cargo build --workspace --all-targets
 
-      - name: Run tests
+      - name: Run Rust tests (includes optional Go helper test)
         run: cargo test --workspace
+
+      - name: Run Go helper tests
+        working-directory: services/go/netprobe
+        run: go test ./...
+
+      - name: Check TypeScript contract
+        run: node --test apps/desktop/test/contract.test.ts

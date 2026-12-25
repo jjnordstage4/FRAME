@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 clap.workspace = true
 frame-core = { path = "../../crates/frame-core" }
+frame-native = { path = "../../crates/frame-native" }
 
 [lints]
 workspace = true

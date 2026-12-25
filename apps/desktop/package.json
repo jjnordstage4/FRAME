@@ -1,0 +1,10 @@
+{
+  "name": "frame-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "FRAME desktop frontend contract. The Tauri interface starts in M9.",
+  "scripts": {
+    "test": "node --test test/contract.test.ts"
+  }
+}

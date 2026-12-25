@@ -6,20 +6,21 @@ records, and forwards media over a network. Sender, Receiver, Combined, and
 Headless modes are parts of the same application and share one runtime and one
 media engine.
 
-**Status: M0 + foundational M1.** The repository foundation and the
-GUI-independent Rust runtime foundation exist. Media pipelines, SRT transport,
-native integrations, and the Tauri desktop interface are not implemented yet.
+**Status: M0, foundational M1, and M2 complete.** The repository has the runtime
+foundation and verified cross-language integration foundations. Media
+pipelines, SRT transport, native capture, hardware acceleration, IPC transport,
+and the Tauri interface are not implemented yet.
 
 ## Architecture at a glance
 
 | Layer | Planned technology | Responsibility | Current state |
 | --- | --- | --- | --- |
-| Desktop interface | Tauri + TypeScript | UI; sends commands to the runtime | Not started (M9) |
+| Desktop interface | Tauri + TypeScript | UI; sends commands to the runtime | Contract types + Node test only (UI is M9) |
 | Application runtime | Rust | Lifecycle, configuration, state, IPC, media orchestration | M1 foundation present |
 | Media engine | GStreamer | Capture, encode/decode, demux/mux, sync, output | Not started (M2+) |
 | Transport | SRT first, behind an abstraction | Network media transport | Not started (M3) |
-| Platform integrations | C++ / native APIs | Capture and hardware acceleration | Not started (M2/M5/M7) |
-| Supporting services | Go, Python | Optional network tools, tests, benchmarks | Not started (M2+) |
+| Platform integrations | C++ / native APIs | Capture and hardware acceleration | Minimal C ABI foundation (`native/cpp`, `frame-native`) |
+| Supporting services | Go, Python | Optional network tools, tests, benchmarks | Optional Go `frame-netprobe` helper exists |
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full design.
 
@@ -33,17 +34,19 @@ FRAME/
 ├── rustfmt.toml               Formatting configuration
 ├── rust-toolchain.toml        Pinned Rust toolchain (1.98.1)
 ├── LICENSE-MIT / LICENSE-APACHE
+├── native/
+│   └── cpp/                   C++ native component with a versioned C ABI
 ├── crates/
-│   └── frame-core/            Shared runtime library (M1 foundation)
-│       └── src/
-│           ├── capability.rs  Capability report skeleton
-│           ├── config.rs      Typed TOML configuration and validation
-│           ├── logging.rs     Structured logging setup (tracing)
-│           ├── mode.rs        Application mode model
-│           ├── runtime.rs     Lifecycle state and runtime status
-│           └── lib.rs
+│   ├── frame-core/            Shared runtime library (M1)
+│   ├── frame-native/          Safe Rust wrapper + build script for native/cpp (M2)
+│   └── frame-ipc/             Versioned IPC schema + optional Go client (M2)
 ├── runtime/
 │   └── rust/                  GUI-independent runtime binary (frame-runtime)
+├── services/
+│   └── go/
+│       └── netprobe/          Optional Go network diagnostics helper (M2)
+├── apps/
+│   └── desktop/               TypeScript contract types + Node test (UI is M9)
 ├── docs/
 │   ├── ARCHITECTURE.md
 │   ├── LANGUAGES.md
@@ -52,14 +55,17 @@ FRAME/
 │   ├── ROADMAP.md
 │   ├── SECURITY.md
 │   └── ADR/
-│       └── 0001-unified-runtime-and-language-boundaries.md
-└── .github/workflows/ci.yml   Format, clippy, build, and test on Linux, macOS, Windows
+│       ├── 0001-unified-runtime-and-language-boundaries.md
+│       └── 0002-cross-language-integration-foundations.md
+└── .github/workflows/ci.yml   Format, lint, build, and tests on Linux, macOS, Windows
 ```
 
 The structure grows only when a milestone adds real code. Empty crates and
 directories from the long-term plan are not created in advance.
 
-## What works in M1
+## What works
+
+### M1 — shared Rust runtime
 
 - Typed configuration with defaults from the project specification, strict
   unknown-field rejection, and validation of every setting (address, port,
@@ -71,29 +77,55 @@ directories from the long-term plan are not created in advance.
 - Structured logging configuration via `tracing` / `tracing-subscriber`.
 - Conservative capability report skeleton that reports media, SRT, and hardware
   acceleration as `not_implemented`.
-- `frame-runtime` binary that loads and validates configuration, initializes
-  logging, starts and stops the runtime, and prints status.
+
+### M2 — cross-language integration foundations
+
+- **Rust/C++:** a minimal C++ component (`native/cpp`) with a versioned C ABI
+  (v1) and an opaque context handle. `frame-native` compiles it with `cc`, checks
+  the ABI version, and owns the handle through `Drop`. Every `unsafe` operation
+  is confined to that crate and has a `// SAFETY:` comment.
+- **Rust/Go:** protocol v1 is defined in `frame-ipc` (JSON Lines envelopes with
+  version, id, typed results, and structured errors). The optional Go helper
+  `frame-netprobe` implements `netprobe.ping` and `netprobe.tcp_check` over
+  standard input/output. A Rust integration test builds the helper and talks to
+  it when Go is available. The runtime does not depend on Go.
+- **Rust/TypeScript:** the desktop command/event contract is defined as
+  TypeScript types in `apps/desktop/src/contract.ts`, with matching JSON shapes,
+  error codes, and a Node test. No GUI exists yet.
+- `frame-runtime` probes the native component at startup and prints its backend
+  name and ABI version alongside runtime status and capabilities.
 
 Not implemented yet: any media pipeline, capture, encoding, decoding, SRT
-networking, IPC socket, recording, hardware acceleration, or GUI.
+networking, runtime IPC transport, recording, hardware acceleration, or GUI.
 
 ## Requirements (current)
 
 - Rust 1.98.1 with `rustfmt` and `clippy` (installed by `rustup`; pinned in
   `rust-toolchain.toml`).
-- Nothing else: M0/M1 does not need GStreamer, C++, Go, Node.js, or system
-  packages.
+- A C++17 compiler (Apple clang, GCC, or MSVC) to build the native component.
+- Optional: Go 1.22+ to build and test the optional `frame-netprobe` helper.
+- Optional: Node.js 24+ to run the TypeScript contract test.
+- GStreamer is not needed yet; it arrives with the media engine milestones.
 
 ## Build, test, and lint
 
 ```bash
 export PATH="$HOME/.cargo/bin:$PATH"   # if cargo is not on your PATH
 
-cargo build --workspace
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo build --workspace --all-targets
+cargo test --workspace                 # includes the Rust/Go test when Go is found
+
+# Go helper tests (optional component)
+(cd services/go/netprobe && go test ./...)
+
+# TypeScript contract test (Node.js 24+)
+node --test apps/desktop/test/contract.test.ts
 ```
+
+The Rust/Go integration test looks for `go` on `PATH` and skips with a message
+when Go is absent. Set `FRAME_GO` to point at a specific Go executable if needed.
 
 ## Run the runtime foundation
 
@@ -109,9 +141,9 @@ cargo run -p frame-runtime -- --mode receiver
 cargo run -p frame-runtime -- --mode combined --headless
 ```
 
-The M1 runtime does not listen on the network or process media. It reports its
-mode, state, and capability skeleton so later milestones can build on one
-shared runtime.
+The M1/M2 runtime does not listen on the network or process media. It prints
+its mode, state, native backend/ABI, and capability skeleton so later milestones
+can build on one shared runtime.
 
 ## Configuration
 
@@ -158,12 +190,14 @@ The full validation reference is in
 
 ## Documentation
 
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — layers, modes, pipelines, transport, configuration
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — layers, modes, pipelines, integration boundaries, configuration
 - [docs/ROADMAP.md](docs/ROADMAP.md) — milestones M0–M11 and current status
-- [docs/LANGUAGES.md](docs/LANGUAGES.md) — language responsibilities and dependencies
-- [docs/PROTOCOL.md](docs/PROTOCOL.md) — planned IPC contract
+- [docs/LANGUAGES.md](docs/LANGUAGES.md) — language responsibilities, dependencies, and interfaces
+- [docs/PROTOCOL.md](docs/PROTOCOL.md) — IPC schema v1, commands, events, error conventions
 - [docs/PERFORMANCE.md](docs/PERFORMANCE.md) — targets and measurement plan
 - [docs/SECURITY.md](docs/SECURITY.md) — security requirements and current status
+- [docs/ADR/0001-unified-runtime-and-language-boundaries.md](docs/ADR/0001-unified-runtime-and-language-boundaries.md)
+- [docs/ADR/0002-cross-language-integration-foundations.md](docs/ADR/0002-cross-language-integration-foundations.md)
 - [AGENTS.md](AGENTS.md) — mandatory rules for agents working in FRAME
 
 ## License

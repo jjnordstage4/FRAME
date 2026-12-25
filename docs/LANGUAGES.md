@@ -1,19 +1,19 @@
 # FRAME Language Responsibilities
 
 FRAME uses multiple languages on purpose, each with one defined responsibility.
-Functionality must not be duplicated across languages. Currently only Rust is
-integrated; other languages are added only when a milestone needs them.
+Functionality must not be duplicated across languages. Languages are added to
+the repository only when a milestone needs them.
 
 ## Summary
 
 | Language | Role | Integrated now? |
 | --- | --- | --- |
-| Rust | Primary runtime, configuration, state, orchestration, IPC, logging, errors | Yes (`frame-core`, `frame-runtime`) |
-| C++ | Justified native integrations behind a C ABI | No (planned M2/M5/M7) |
-| Go | Optional networking services outside the real-time media path | No (planned M2+) |
-| TypeScript / JavaScript | Tauri desktop interface | No (planned M9) |
+| Rust | Primary runtime, configuration, state, orchestration, IPC, logging, errors | Yes (`frame-core`, `frame-native`, `frame-ipc`, `frame-runtime`) |
+| C++ | Justified native integrations behind a C ABI | Yes — minimal C ABI v1 foundation (`native/cpp`, wrapped by `frame-native`) |
+| Go | Optional networking services outside the real-time media path | Yes — optional `frame-netprobe` helper; not required by the runtime |
+| TypeScript / JavaScript | Tauri desktop interface | Partial — contract types and Node test exist; Tauri UI planned M9 |
 | Python | Benchmarks, automated tests, development tools | No |
-| C | Native interoperability and low-level APIs | No |
+| C | Native interoperability and low-level APIs | No (C ABI header is C-compatible) |
 | Bash / PowerShell | Linux/macOS and Windows automation | No |
 | SQL | Session history and persistent structured data | No |
 | HTML / CSS | Desktop interface | No (planned M9) |
@@ -29,76 +29,130 @@ integrated; other languages are added only when a milestone needs them.
   transport abstraction, pipeline supervision, resource management,
   application-level security, and cross-platform business logic. Rust does not
   reimplement codecs or replace GStreamer.
-- **Current code:** `crates/frame-core` (modes, config, logging, runtime,
-  capabilities) and `runtime/rust` (`frame-runtime` binary).
-- **Dependencies (M1) and justification:**
+- **Current code:**
+  - `crates/frame-core`: modes, config and validation, logging, runtime
+    lifecycle/state, capability report skeleton.
+  - `crates/frame-native`: safe wrapper around the C++ C ABI, build script.
+  - `crates/frame-ipc`: IPC v1 schema and optional Go helper client.
+  - `runtime/rust`: `frame-runtime` binary.
+- **Dependencies and justification:**
 
-  | Crate | Used for | Justification |
-  | --- | --- | --- |
-  | `serde` | Derive serialization for configuration and status | Standard typed (de)serialization; listed in the specification |
-  | `toml` | TOML configuration parsing | Human-readable configuration format chosen by the specification |
-  | `thiserror` | Typed error enums | Explicit, descriptive errors without ad-hoc strings |
-  | `tracing` | Structured log events | Structured diagnostics listed in the specification |
-  | `tracing-subscriber` | Log output to stderr | Standard `tracing` subscriber |
-  | `clap` | Command-line flags for `frame-runtime` | Reliable, validated CLI parsing |
-  | `serde_json` (dev only) | Status and capability serialization tests | Verifies JSON output shape for future IPC; not a runtime dependency |
+  | Crate | Used by | Used for | Justification |
+  | --- | --- | --- | --- |
+  | `serde` | `frame-core`, `frame-ipc` | Derive serialization for config, status, and IPC envelopes | Standard typed (de)serialization; listed in the specification |
+  | `serde_json` | `frame-ipc`, `frame-core` tests | JSON IPC payloads and JSON serialization tests | IPC wire format is JSON; listed in the specification |
+  | `toml` | `frame-core` | TOML configuration parsing | Human-readable configuration format chosen by the specification |
+  | `thiserror` | `frame-core`, `frame-native`, `frame-ipc` | Typed error enums | Explicit, descriptive errors without ad-hoc strings |
+  | `tracing` | `frame-core` | Structured log events | Structured diagnostics listed in the specification |
+  | `tracing-subscriber` | `frame-core` | Log output to stderr | Standard `tracing` subscriber |
+  | `clap` | `frame-runtime` | Command-line flags | Reliable, validated CLI parsing |
+  | `cc` (build only) | `frame-native` | Compile the C++ component with the platform compiler | Standard cross-platform build helper for a small C ABI library; avoids OS-specific build scripts |
 
-  `tokio`, `tokio-util`, and `anyhow` are deliberately not added yet: M1 is
-  synchronous and uses typed errors. Add them only when a milestone needs them.
-- **Communication interface:** in-process Rust library API (`frame_core`) today;
-  future desktop and service boundaries use versioned IPC (see `PROTOCOL.md`).
-- **Build requirements:** Rust 1.98.1 with `rustfmt` and `clippy`; no GStreamer,
-  C++, Go, or Node.js for M0/M1. Later milestones will need GStreamer
-  development libraries on the build host.
+  `tokio`, `tokio-util`, and `anyhow` are deliberately not added yet: the
+  current code is synchronous and uses typed errors. Add them only when a
+  milestone needs them.
+- **Communication interfaces:** in-process Rust library APIs; the C ABI in
+  `native/cpp/include/frame_native.h` for the C++ component; JSON Lines IPC v1
+  for the optional Go helper; matching JSON contract types for the future
+  TypeScript frontend.
+- **Build requirements:** Rust 1.98.1 with `rustfmt` and `clippy`; a C++17
+  compiler (Apple clang, GCC, or MSVC) for `frame-native`. Go 1.22+ is needed
+  only for the optional Go helper test, Node.js 24+ only for the TypeScript
+  contract test. GStreamer development libraries will be needed from the media
+  engine milestones; no OS packages are installed by this repository.
 - **Failure behavior:** invalid configuration returns a typed `ConfigError`
   naming the field; invalid lifecycle transitions return `RuntimeError`
   (`already running` or `not running`); logging initialization returns
-  `LoggingError`. No media or network failure policy exists yet.
-- **Platform compatibility:** pure Rust with no unsafe code in M1; CI runs
-  format, clippy, build, and tests on Linux, macOS, and Windows.
+  `LoggingError`; native boundary failures return `NativeError` (ABI mismatch,
+  null handle, invalid backend name); IPC failures return `IpcError` (spawn, I/O,
+  closed pipe, JSON, protocol, remote error, helper exit). No media or network
+  failure policy exists yet.
+- **Platform compatibility:** Rust code is portable; pure-Rust crates forbid
+  `unsafe`; only `frame-native` contains unsafe FFI blocks with `// SAFETY:`
+  comments. CI runs format, Clippy, build, and tests on Linux, macOS, and
+  Windows, including Go and Node contract checks.
 
 ## C++ — native integrations
 
 - **Why used:** access to native platform APIs and existing media libraries
   where Rust bindings are insufficient.
+- **Current integration (M2):** `native/cpp/include/frame_native.h` and
+  `native/cpp/src/frame_native.cpp` implement C ABI v1: ABI version, static
+  backend name, and an owned opaque `FrameNativeContext` handle with create,
+  read, and destroy functions. The safe wrapper is `crates/frame-native`;
+  `frame-runtime` calls it at startup and includes the backend name/ABI in its
+  output. Unit tests call the ABI directly, including the invalid-ABI path.
 - **Responsibilities (planned):** native media backend integration, platform
   capture (Windows Graphics Capture, Desktop Duplication, Media Foundation;
   macOS ScreenCaptureKit, CoreAudio, VideoToolbox; Linux PipeWire, XDG Desktop
   Portal, VA-API), hardware acceleration, device enumeration,
   performance-critical native components, and interoperability with existing
-  native libraries.
-- **Constraints:** use existing GStreamer functionality first. C++ must not
+  native libraries. Use existing GStreamer functionality first. C++ must not
   become a second application runtime.
-- **Interface rules:** C ABI, opaque handles, explicit ownership rules,
-  versioned interfaces, defined error codes, no uncontrolled cross-language
-  memory ownership, and no complex C++ objects across the boundary.
-- **Current status:** not present. No C++ build requirements exist yet. Build
-  requirements will be documented with the first component (M2).
-- **Failure behavior and platform compatibility:** defined when the first
-  component is added; ownership and error codes will be documented in
-  `PROTOCOL.md` or a dedicated interface document.
+- **Dependencies:** only the Rust `cc` build-dependency and a C++17 compiler at
+  build time. The C++ component itself uses only the C++ standard library.
+- **Communication interface:** the C ABI in `frame_native.h`. Rules: C ABI only,
+  opaque handles, explicit ownership rules documented in the header, versioned
+  interface (`FRAME_NATIVE_ABI_VERSION`), null/zero error returns, no C++
+  exceptions across the boundary, no Rust-allocated pointers passed to C++, and
+  no complex C++ objects across the boundary. The Rust wrapper checks the ABI
+  version before creating a context and calls the destroy function exactly once
+  from `Drop`.
+- **Build requirements:** C++17 compiler (Apple clang, GCC, or MSVC); `cargo
+  build` invokes the compiler through `frame-native/build.rs`. No OS packages or
+  third-party C++ libraries are required.
+- **Failure behavior:** ABI mismatch or allocation failure returns `NULL` from
+  creation and maps to `NativeError`; a null or invalid backend name maps to an
+  error; destroying a context is idempotent for `NULL`. No exceptions are thrown
+  across the ABI (`std::nothrow` is used for the context).
+- **Platform compatibility:** built and tested by CI on Linux, macOS, and
+  Windows runners with their native compilers.
 
 ## Go — optional networking services
 
 - **Why used:** where the Go standard library and concurrency model give a
   measurable advantage.
+- **Current integration (M2):** `services/go/netprobe` is the optional helper
+  `frame-netprobe` (module
+  `github.com/jjnordstage4/frame/services/go/netprobe`, Go 1.22+, standard
+  library only). It implements protocol v1 over JSON Lines on stdin/stdout:
+  `netprobe.ping` echoes a nonce with service/version info; `netprobe.tcp_check`
+  dials a host/port with a bounded timeout (1–10000 ms, default 1000 ms) and
+  reports reachability. Input lines are capped at 1 MiB; invalid requests return
+  structured error responses.
 - **Responsibilities (planned):** network discovery, connection coordination,
   relay utilities, network diagnostics, optional standalone services, concurrent
   connection monitoring, and future distributed functionality.
 - **Constraints:** Go must not duplicate the Rust lifecycle or be required for
   basic operation. Do not insert Go process boundaries into the real-time media
-  path.
-- **Communication:** versioned IPC with defined message schemas, HTTP or local
-  RPC when justified, and explicit process supervision.
-- **Current status:** not present. Go is not installed on the reference
-  development host; M0/M1 does not need it.
-- **Failure behavior and platform compatibility:** documented with the first
-  service (M2+). The Rust runtime must keep working when the Go component is
-  absent or has failed.
+  path. `frame-runtime` does not depend on Go or `frame-ipc`.
+- **Communication:** versioned IPC (`frame-ipc::GoNetprobe` spawns the helper,
+  sends typed commands, validates protocol version and request id, maps remote
+  errors, shuts down cleanly, and kills a leftover child in `Drop`). The helper
+  listens on no socket; its only channels are stdin/stdout/stderr.
+- **Dependencies:** Go standard library only; no third-party modules and no
+  `go.sum`.
+- **Build requirements:** Go 1.22+ (`cd services/go/netprobe && go build -o
+  frame-netprobe .`). The Rust integration test runs `go build` automatically
+  when Go is available (`FRAME_GO` overrides the executable) and skips with a
+  message otherwise.
+- **Failure behavior:** a missing helper returns `IpcError::Spawn`; closed output
+  returns `Closed`; malformed messages return `Json` or `Protocol`; structured
+  remote errors map to `IpcError::Remote`; a non-zero helper exit maps to
+  `HelperExited`. The Rust runtime keeps working when the helper is absent.
+- **Platform compatibility:** pure standard-library Go; CI installs Go 1.22.x
+  and runs `go test ./...` plus the Rust/Go integration test on Linux, macOS,
+  and Windows.
 
 ## TypeScript and JavaScript — desktop interface
 
 - **Why used:** Tauri desktop frontend.
+- **Current integration (M2):** `apps/desktop/src/contract.ts` defines protocol
+  v1 types: application modes, lifecycle states, `RuntimeStatus`,
+  `CapabilityReport`, command/response/event envelopes, error codes, and proposed
+  command names. `apps/desktop/test/contract.test.ts` runs with the Node.js 24
+  built-in test runner (TypeScript type stripping, no npm dependencies) and
+  checks JSON shapes. No Tauri GUI is built yet; M9 owns it.
 - **Responsibilities (planned):** application interface, sender and receiver
   controls, connection configuration, device selection, resolution, frame-rate
   and encoder settings, connection monitoring, live statistics, error
@@ -106,17 +160,28 @@ integrated; other languages are added only when a milestone needs them.
 - **Constraints:** never perform real-time media processing; no pipeline
   ownership; lightweight with minimal frameworks and dependencies. Communicates
   with Rust only through the documented command/event interface.
-- **Current status:** not present. Node.js and npm are installed on the
-  reference host, but no frontend is created yet; M9 owns the Tauri interface.
-- **Failure behavior and platform compatibility:** to be defined with the
-  frontend contract (M2/M9).
+- **Communication interface:** JSON protocol v1 (see `docs/PROTOCOL.md`), UTF-8
+  JSON objects with snake_case fields, typed request/response envelopes, event
+  envelopes, and stable error codes. Error conventions: `ok: false` carries a
+  structured `error` object; error codes are stable snake_case strings; messages
+  are human-readable and contain no secrets; unknown error codes are handled
+  generically.
+- **Build requirements (current):** Node.js 24+ to run the contract test
+  (`node --test apps/desktop/test/contract.test.ts`); no package installation is
+  required. The Tauri toolchain arrives with M9.
+- **Failure behavior:** the frontend contract treats runtime rejections as
+  structured `ErrorResponse` values; transport errors and UI behavior will be
+  defined with the Tauri layer (M9).
+- **Platform compatibility:** the contract test uses only Node.js built-ins and
+  runs on CI for Linux, macOS, and Windows.
 
 ## Supporting languages
 
 Python (benchmarking, automated tests, development tools), C (native
-interoperability and low-level APIs), Bash and PowerShell (automation), SQL
-(session history and structured persistence), and HTML/CSS (interface). None are
-runtime dependencies yet and none are present in the repository.
+interoperability and low-level APIs; the C ABI header is C-compatible), Bash
+and PowerShell (automation), SQL (session history and structured persistence),
+and HTML/CSS (interface). None are runtime dependencies yet and none have code
+in the repository.
 
 ## Non-duplication rule
 

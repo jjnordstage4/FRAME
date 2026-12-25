@@ -1,8 +1,8 @@
 # FRAME Roadmap
 
 Milestones are implemented one at a time. Each milestone must compile, pass
-tests, and be documented before the next starts. Current session scope: M0 and
-foundational M1 only.
+tests, and be documented before the next starts. Completed through M2. M3 has not
+started and needs user authorization.
 
 ## Status
 
@@ -10,7 +10,7 @@ foundational M1 only.
 | --- | --- | --- |
 | M0 | Repository foundation | Done (2026-12-24) |
 | M1 | Shared Rust runtime | Foundation done (2026-12-24) |
-| M2 | Language integration foundations | Not started |
+| M2 | Language integration foundations | Done (2026-12-24) |
 | M3 | SRT transport | Not started |
 | M4 | Receiver MVP | Not started |
 | M5 | Sender MVP | Not started |
@@ -42,16 +42,31 @@ Done in `frame-core` and `frame-runtime`:
 - Capability-report skeleton (media, SRT, hardware acceleration reported as
   `not_implemented`).
 - Error handling with typed errors and unit tests.
-- Runtime works without Tauri, Go, or C++.
+- Runtime works without Tauri, Go, or C++ at this stage.
 
-Not yet in M1 (belongs to later milestones): GStreamer pipelines, capture,
-encoding, SRT sockets, IPC, GUI.
+## M2 — Language integration foundations (done)
 
-## M2 — Language integration foundations (not started)
+- **Rust/C++:** `native/cpp` provides a minimal C ABI v1 (version, backend name,
+  opaque context handle) with ownership rules in `frame_native.h`.
+  `frame-native` compiles it with C++17 via the `cc` build crate, checks the ABI
+  version, wraps the handle in safe Rust, and tests native calls, including the
+  invalid-ABI path. `frame-runtime` probes the native component at startup.
+  Build requirements are documented in `docs/LANGUAGES.md` and `README.md`.
+- **Rust/Go:** `frame-ipc` defines protocol v1 envelopes, error codes, and
+  typed payloads (JSON Lines, UTF-8, snake_case). `services/go/netprobe` builds
+  the optional `frame-netprobe` helper with `netprobe.ping` and
+  `netprobe.tcp_check` using only the Go standard library. A Rust integration
+  test starts the helper, checks a ping round trip and a loopback TCP check, and
+  verifies clean shutdown. The Rust runtime does not depend on Go; the test
+  skips when Go is absent.
+- **Rust/TypeScript:** `apps/desktop/src/contract.ts` defines the frontend
+  command/event contract, serialization shapes, and error conventions, with a
+  Node.js 24 contract test. No Tauri GUI is built yet.
+- ADR 0002 records the integration decisions. CI runs Rust, Go, and Node checks
+  on Linux, macOS, and Windows.
 
-Rust/C++ minimal C ABI and ownership rules; Rust/Go versioned IPC and a small
-optional Go utility; Rust/TypeScript command/event contract. The Rust runtime
-must keep working without Go or C++ components.
+Not implemented yet: GStreamer pipelines, capture, encoding, SRT sockets,
+runtime IPC transport, GUI.
 
 ## M3 — SRT transport (not started)
 
@@ -81,8 +96,9 @@ reporting, explicit software fallback, measurements.
 
 ## M8 — Headless runtime and IPC (not started)
 
-Versioned IPC, runtime commands, status reporting, graceful shutdown,
-persistence, GUI disconnection behavior, process supervision.
+Versioned IPC transport (Unix domain socket / Windows named pipe), runtime
+commands, status reporting, graceful shutdown, persistence, GUI disconnection
+behavior, process supervision.
 
 ## M9 — Unified Tauri interface (not started)
 

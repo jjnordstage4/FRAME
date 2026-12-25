@@ -15,12 +15,20 @@ features need dedicated tests.
 - Keep dependencies updated and audit native unsafe code.
 - Use secure defaults.
 
-## Current status (M1)
+## Current status (M2)
 
-- No network sockets, no media parsing, no recording, no IPC, and no credential
-  storage exist yet.
-- Rust crates forbid `unsafe` (`#![forbid(unsafe_code)]` and the workspace lint
-  `unsafe_code = "forbid"`).
+- No network listening sockets, media parsing, recording, runtime IPC transport,
+  or credential storage exist yet.
+- Pure-Rust crates forbid `unsafe` (`#![forbid(unsafe_code)]` in `frame-core`,
+  `frame-ipc`, and `frame-runtime`). The only unsafe code is the minimal FFI
+  boundary in `crates/frame-native`: extern declarations, pointer checks, and
+  handle destruction. Every unsafe block has a `// SAFETY:` comment, enforced by
+  `clippy::undocumented_unsafe_blocks = "deny"` and
+  `unsafe_op_in_unsafe_fn = "deny"`.
+- The C++ component in `native/cpp` exposes C ABI v1 only: opaque handle,
+  versioned interface, `NULL`/zero error returns, no exceptions across the
+  boundary, and ownership rules documented in `frame_native.h`. The Rust wrapper
+  checks the ABI version and destroys the handle exactly once.
 - Configuration is parsed into typed values with unknown keys rejected. Invalid
   addresses, ports, dimensions, frame rates, bitrates, and latency values are
   rejected with a field name.
@@ -30,9 +38,20 @@ features need dedicated tests.
   redacted from logs, status, and errors.
 - `application.name` rejects control characters to avoid log injection through
   configuration.
+- IPC v1 validation: `frame-netprobe` caps input lines at 1 MiB, validates
+  protocol version, method names, and parameter bounds, and returns structured
+  errors without closing the connection. Rust enforces bounded timeouts through
+  parameter validation and typed decoding. `netprobe.tcp_check` only dials the
+  caller-supplied target with a timeout up to 10 seconds and opens no listener.
+  The helper is optional; `frame-runtime` does not depend on it.
+- The TypeScript contract in `apps/desktop/src/contract.ts` is type-only code
+  with no runtime dependencies and no access to media pipelines.
 
 ## Known limitations
 
-There are no security-sensitive features to test yet. SRT, media parsing, IPC,
-recording paths, and credential handling will add their own tests and threat
-notes in their milestones.
+There are no media or network-facing security-sensitive features to test yet.
+SRT, media parsing, runtime IPC transport and permissions, recording paths, and
+credential handling will add their own tests and threat notes in their
+milestones. `frame-netprobe` performs outbound TCP checks by design; it must
+stay a local, optional diagnostic helper and must never be exposed as a network
+service without authentication and rate limits.

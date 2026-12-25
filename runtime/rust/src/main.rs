@@ -1,14 +1,17 @@
 //! `frame-runtime`: the GUI-independent entry point for FRAME.
 //!
 //! M1 status: this binary loads and validates configuration, initializes
-//! structured logging, and runs the runtime lifecycle. It does not open a
-//! network connection or start media pipelines yet.
+//! structured logging, and runs the runtime lifecycle. M2 adds the native C++
+//! probe. It does not open a network connection or start media pipelines yet.
+
+#![forbid(unsafe_code)]
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Parser;
 use frame_core::{init_logging, ApplicationMode, FrameConfig, Runtime};
+use frame_native::NativeContext;
 
 /// GUI-independent FRAME runtime (M1 foundation).
 #[derive(Debug, Parser)]
@@ -68,6 +71,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     init_logging(config.application.log_level)?;
 
+    let native = NativeContext::new()?;
+    let native_backend = frame_native::backend_name()?;
+
     let mut runtime = Runtime::new(config)?;
     runtime.start()?;
 
@@ -75,6 +81,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     println!(
         "FRAME runtime {} | mode={} | state={} | headless={}",
         status.version, status.mode, status.state, status.headless
+    );
+    println!(
+        "native | backend={native_backend} | abi={}",
+        native.abi_version()
     );
 
     let capabilities = runtime.capabilities();

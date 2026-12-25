@@ -39,20 +39,40 @@ specification is the source of truth for scope, milestones, and constraints.
 
 ## Working in this repository
 
-- Current state: **M0 complete; foundational M1 complete.** Do not start M2 or
+- Current state: **M0, foundational M1, and M2 complete.** Do not start M3 or
   later work until the user authorizes it.
-- Runtime language: Rust 1.98.1 (`rust-toolchain.toml`); `unsafe` is forbidden
-  in the current crates.
-- Keep the runtime independent of Tauri, Go, and C++ at this stage.
+- Runtime language: Rust 1.98.1 (`rust-toolchain.toml`).
+- Unsafe policy: pure-Rust crates forbid `unsafe` with
+  `#![forbid(unsafe_code)]`. `frame-native` is the only crate allowed to contain
+  unsafe FFI code. Every unsafe block must have a `// SAFETY:` comment;
+  Clippy enforces this with `undocumented_unsafe_blocks = "deny"`.
+- Language boundaries: C++ lives in `native/cpp` behind the versioned C ABI in
+  `frame_native.h`; Go is an optional helper in `services/go/netprobe` reached
+  only through `frame-ipc`; the TypeScript contract is
+  `apps/desktop/src/contract.ts`. The Rust runtime must keep working without the
+  Go component. The Tauri UI does not exist until M9.
+- Optional tools: Go 1.22+ is needed only for the optional Go helper and its
+  Rust/Go communication test. Node.js 24+ is needed only for the TypeScript
+  contract test. Do not install GStreamer or other system packages without user
+  approval.
 - Before finishing a change, run:
 
   ```bash
   cargo fmt --all -- --check
   cargo clippy --workspace --all-targets -- -D warnings
   cargo test --workspace
-  cargo build --workspace
+  cargo build --workspace --all-targets
   ```
 
-  If `cargo` is not on `PATH`, prepend `$HOME/.cargo/bin`.
+  Also run, when the tools are available:
+
+  ```bash
+  (cd services/go/netprobe && go test ./...)
+  node --test apps/desktop/test/contract.test.ts
+  ```
+
+  If `cargo` is not on `PATH`, prepend `$HOME/.cargo/bin`. For a project-local
+  Go toolchain, add its `bin` directory to `PATH` or set `FRAME_GO`.
 - Never report a feature as complete only because it compiles.
-- See `docs/ROADMAP.md`, `docs/ARCHITECTURE.md`, and `docs/LANGUAGES.md`.
+- See `docs/ROADMAP.md`, `docs/ARCHITECTURE.md`, `docs/LANGUAGES.md`, and
+  `docs/PROTOCOL.md`.
