@@ -1,0 +1,2 @@
+# Normalize text files to LF on every platform so rustfmt --check is stable.
+* text=auto eol=lf
