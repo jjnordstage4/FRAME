@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/frame-core",
     "crates/frame-ipc",
+    "crates/frame-media",
     "crates/frame-native",
     "crates/frame-transport",
     "runtime/rust",
@@ -17,11 +18,13 @@ repository = "https://github.com/jjnordstage4/FRAME"
 [workspace.dependencies]
 cc = "1"
 clap = { version = "4", features = ["derive"] }
+gstreamer = "0.25"
+gstreamer-app = "0.25"
 rsrt = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
-tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "signal", "sync", "time"] }
 toml = "0.8"
 tracing = "0.1"
 tracing-subscriber = "0.3"

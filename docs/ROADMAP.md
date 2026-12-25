@@ -1,7 +1,7 @@
 # FRAME Roadmap
 
 Milestones are implemented one at a time. Each milestone must compile, pass
-tests, and be documented before the next starts. Completed through M3. M4 has
+tests, and be documented before the next starts. Completed through M4. M5 has
 not started and needs user authorization.
 
 ## Status
@@ -12,7 +12,7 @@ not started and needs user authorization.
 | M1 | Shared Rust runtime | Foundation done (2026-12-24) |
 | M2 | Language integration foundations | Done (2026-12-24) |
 | M3 | SRT transport | Done (2026-12-24) |
-| M4 | Receiver MVP | Not started |
+| M4 | Receiver MVP | Implemented (2026-12-24); human display/audio check pending |
 | M5 | Sender MVP | Not started |
 | M6 | Recording and forwarding | Not started |
 | M7 | Hardware acceleration | Not started |
@@ -96,13 +96,50 @@ IPC transport, and the GUI were not implemented.
 Not implemented at the end of M3: media pipelines, runtime SRT wiring, runtime
 IPC transport, GUI.
 
-## M4 — Receiver MVP (not started)
+## M4 — Receiver MVP (implemented; display/audio check pending)
 
-SRT input, MPEG-TS demux, H.264/audio parsing and decoding, display, audio
-playback, monitoring, graceful shutdown. Validate real displayed video and
-audible audio.
+- Added `crates/frame-media` with safe GStreamer bindings (`gstreamer` and
+  `gstreamer-app` 0.25): SRT input through `frame-transport` (listener or
+  reconnecting caller), MPEG-TS demux (`tsdemux`), H.264 parser/decoder
+  (`h264parse`, preferring `avdec_h264`, then `vtdec`, `openh264dec`), AAC
+  parser/decoder (`aacparse`, `avdec_aac`/`faad`), `videoconvert`,
+  `audioconvert`, `audioresample`, and `autovideosink`/`autoaudiosink` for
+  display and playback or `fakesink` for headless/test output. Disabled audio
+  and unsupported streams are drained to `fakesink`.
+- Added bounded paths: 64-payload tokio channel, live-blocking `appsrc` capped
+  at 2,000,000 bytes / 2 s, and per-branch queues capped at 64 buffers,
+  2,000,000 bytes, and 1 s.
+- Added `ReceiverPipeline` (`new`, `start`, `stats`, `stop`, `Drop`),
+  `ReceiverOutput`, `ReceiverStats`, `MediaError`, and `probe_capabilities`.
+  Monitoring counts decoded video frames and audio buffers, reads decoded
+  dimensions and audio format from caps, includes SRT transport statistics,
+  and records EOS and the first pipeline/transport error.
+- Added `--receive` to `frame-runtime`: runs the receiver pipeline with
+  display/audio or null output, prints status and statistics each second,
+  rejects configured sender mode, and stops gracefully on Ctrl+C. Capability
+  output reports media engine and SRT transport as available only when the
+  local GStreamer element and SRT loopback probes succeed.
+- Added a synthetic 2-second 320x180 H.264 + 48 kHz mono AAC MPEG-TS fixture
+  and five integration tests: listener receiver decode, retrying caller
+  receiver decode, IPv6 rejection, capability probe, and lifecycle errors,
+  plus two `frame-runtime` unit tests for output selection and sender-mode
+  rejection. Locally, FFmpeg/libsrt streamed live synthetic media to `frame-runtime
+  --receive` for both null output (6 s: 180 video frames, 283 audio buffers)
+  and display/audio output (3 s run: both sinks selected and consumed frames
+  and audio; clean shutdown).
+- Limitations and pending verification: H.264/AAC MPEG-TS only; SRT is
+  IPv4-only and unencrypted; the listener waits for the next caller without
+  resetting the display session; there is no sender, recording, forwarding,
+  hardware acceleration, runtime IPC, or GUI. Automated tests use null sinks.
+  The real display/audio run selected `glimagesink` and `osxaudiosink` on
+  macOS and decoded media without bus errors, but the window was not visually
+  inspected and the tone was not heard by a person; the macOS CLI GL sink also
+  warns that `NSApplication` should run on the main thread. A human display and
+  audio check is still required before treating the M4 validation as fully
+  confirmed. ADR 0004 records the design; CI installs GStreamer on Ubuntu,
+  macOS, and Windows.
 
-## M5 — Sender MVP (not started)
+## M5 — Sender MVP (not started; needs user authorization)
 
 Capture abstraction, screen and audio capture, encoding, MPEG-TS muxing, SRT
 transmission, statistics. Start with one reference platform.

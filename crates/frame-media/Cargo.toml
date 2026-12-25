@@ -1,0 +1,20 @@
+[package]
+name = "frame-media"
+description = "GStreamer media engine for FRAME (M4 receiver MVP)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+frame-core = { path = "../frame-core" }
+frame-transport = { path = "../frame-transport" }
+gstreamer.workspace = true
+gstreamer-app.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

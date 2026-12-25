@@ -13,9 +13,12 @@ reporting conventions, and the media transport boundary.
 - The desktop-to-runtime transport (Unix domain socket on Linux/macOS, Windows
   named pipe on Windows) is not implemented yet; it is planned for M8. No
   runtime command below is reachable over IPC yet.
-- Media transport (M3): `frame-transport` provides the transport-neutral
-  listener/connection API and the SRT backend. SRT is not the control protocol
-  and has no IPC messages yet.
+- Media transport (M3/M4): `frame-transport` provides the transport-neutral
+  listener/connection API and the SRT backend; `frame-media` and
+  `frame-runtime --receive` use it for the receiver media pipeline. SRT is not
+  the control protocol and has no IPC messages yet. Monitoring is local for now
+  (`ReceiverStats`, printed by `frame-runtime --receive`); no stats event is
+  emitted over IPC yet.
 
 ## Wire format
 
@@ -91,7 +94,7 @@ Proposed event names (not yet emitted by any transport):
 | Event | Payload |
 | --- | --- |
 | `runtime.state_changed` | `{ "status": RuntimeStatus }` |
-| `stats.snapshot` | Statistics snapshot; field set fixed in M4+ |
+| `stats.snapshot` | Statistics snapshot; proposed. M4 defines the internal Rust `ReceiverStats` snapshot (`video_frames`, `audio_buffers`, `video_width`, `video_height`, `audio_sample_rate`, `audio_channels`, `transport`, `eos`, `error`); it is not yet emitted over IPC. |
 | `runtime.error` | `{ "code": string, "message": string }` |
 
 `RuntimeStatus` serializes as `{ "state": "created" | "running" | "stopped",
@@ -99,7 +102,10 @@ Proposed event names (not yet emitted by any transport):
 "version": string }`. `CapabilityReport` serializes as `{ "runtime_version":
 string, "modes": ApplicationMode[], "media_engine": "available" |
 "not_implemented", "srt_transport": "available" | "not_implemented",
-"hardware_acceleration": "available" | "not_implemented" }`.
+"hardware_acceleration": "available" | "not_implemented" }`. `frame-runtime`
+reports `media_engine` and `srt_transport` as `available` only when its local
+GStreamer element probe and SRT loopback listener bind succeed; otherwise the
+conservative `not_implemented` value remains.
 
 ## Error reporting conventions
 
@@ -221,11 +227,15 @@ Network media uses SRT first, behind the transport abstraction in
 `crates/frame-transport` (M3). The abstraction exposes transport-neutral
 `TransportSettings`, `TransportListener`, and `TransportConnection` APIs plus
 shared state, reconnect, statistics, and error types; SRT is the only backend
-so far. The SRT backend is live-mode, IPv4-only, and currently unencrypted, and
-it is not yet connected to `frame-runtime` commands or media pipelines. SRT is
-not the control protocol: connection and statistics messages are separate
-from media packets. Future transports may include RTP, UDP, TCP, WebRTC, and
-RTMP/RTMPS, but only SRT is required for the MVP.
+so far. The SRT backend is live-mode, IPv4-only, and currently unencrypted.
+M4 connects it to `crates/frame-media` and the `frame-runtime --receive` CLI
+path: SRT payloads feed GStreamer `appsrc` -> `tsdemux` -> H.264/AAC decode ->
+display/audio (or null sinks). It is not connected to IPC commands yet; the
+only control surface is CLI flags and TOML configuration. SRT is not the
+control protocol: connection and statistics messages are separate from media
+packets. `ReceiverStats` is a local Rust snapshot (serializable, not yet an IPC
+event). Future transports may include RTP, UDP, TCP, WebRTC, and RTMP/RTMPS,
+but only SRT is required for the MVP. Sending media (M5) is not implemented.
 
 ## Related decisions
 
@@ -235,3 +245,5 @@ RTMP/RTMPS, but only SRT is required for the MVP.
   versioned JSON Lines IPC, optional Go helper, TypeScript contract.
 - [ADR 0003](ADR/0003-srt-transport-implementation.md) — transport-neutral
   abstraction and pure-Rust SRT backend (`rsrt`), limitations.
+- [ADR 0004](ADR/0004-gstreamer-receiver-pipeline.md) — GStreamer receiver
+  pipeline, bounded queues, output modes, runtime `--receive`, limitations.

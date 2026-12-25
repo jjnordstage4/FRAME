@@ -8,7 +8,7 @@ the repository only when a milestone needs them.
 
 | Language | Role | Integrated now? |
 | --- | --- | --- |
-| Rust | Primary runtime, configuration, state, orchestration, IPC, logging, errors | Yes (`frame-core`, `frame-native`, `frame-ipc`, `frame-transport`, `frame-runtime`) |
+| Rust | Primary runtime, configuration, state, orchestration, IPC, logging, errors | Yes (`frame-core`, `frame-native`, `frame-ipc`, `frame-transport`, `frame-media`, `frame-runtime`) |
 | C++ | Justified native integrations behind a C ABI | Yes — minimal C ABI v1 foundation (`native/cpp`, wrapped by `frame-native`) |
 | Go | Optional networking services outside the real-time media path | Yes — optional `frame-netprobe` helper; not required by the runtime |
 | TypeScript / JavaScript | Tauri desktop interface | Partial — contract types and Node test exist; Tauri UI planned M9 |
@@ -36,36 +36,50 @@ the repository only when a milestone needs them.
   - `crates/frame-ipc`: IPC v1 schema and optional Go helper client.
   - `crates/frame-transport`: transport-neutral API and pure-Rust SRT backend
     (`rsrt`) with lifecycle, reconnection, errors, and statistics (M3).
-  - `runtime/rust`: `frame-runtime` binary.
+  - `crates/frame-media`: GStreamer receiver pipeline: SRT input via
+    `frame-transport`, MPEG-TS demux, H.264/AAC parse/decode, display/audio or
+    null sinks, bounded queues, monitoring, and graceful shutdown (M4).
+  - `runtime/rust`: `frame-runtime` binary, including the `--receive` receiver
+    path (M4).
 - **Dependencies and justification:**
 
   | Crate | Used by | Used for | Justification |
   | --- | --- | --- | --- |
-  | `serde` | `frame-core`, `frame-ipc`, `frame-transport` | Derive serialization for config, status, transport stats, and IPC envelopes | Standard typed (de)serialization; listed in the specification |
+  | `serde` | `frame-core`, `frame-ipc`, `frame-transport`, `frame-media` | Derive serialization for config, status, transport stats, receiver stats, and IPC envelopes | Standard typed (de)serialization; listed in the specification |
   | `serde_json` | `frame-ipc`, `frame-core` and `frame-transport` tests | JSON IPC payloads and JSON serialization tests | IPC wire format is JSON; listed in the specification |
   | `toml` | `frame-core` | TOML configuration parsing | Human-readable configuration format chosen by the specification |
-  | `thiserror` | `frame-core`, `frame-native`, `frame-ipc`, `frame-transport` | Typed error enums | Explicit, descriptive errors without ad-hoc strings |
-  | `tracing` | `frame-core`, `frame-transport` | Structured log events | Structured diagnostics listed in the specification |
+  | `thiserror` | `frame-core`, `frame-native`, `frame-ipc`, `frame-transport`, `frame-media` | Typed error enums | Explicit, descriptive errors without ad-hoc strings |
+  | `tracing` | `frame-core`, `frame-transport`, `frame-media`, `frame-runtime` | Structured log events | Structured diagnostics listed in the specification |
   | `tracing-subscriber` | `frame-core` | Log output to stderr | Standard `tracing` subscriber |
-  | `rsrt` | `frame-transport` | Pure-Rust SRT caller/listener in live mode | Only SRT backend in M3; MIT OR Apache-2.0; interops with libsrt 1.4.4; avoids native libsrt, GStreamer, and OS package dependencies; IPv4-only limitation is documented |
-  | `tokio` | `frame-transport` | Async runtime, timers, and integration test runtime | Required by `rsrt`; used for connection I/O, connect timeouts, reconnect backoff, and network tests. Features are limited to `macros`, `rt`, `rt-multi-thread`, `sync`, and `time` |
+  | `rsrt` | `frame-transport` | Pure-Rust SRT caller/listener in live mode | Only SRT backend; MIT OR Apache-2.0; interops with libsrt 1.4.4; avoids native libsrt; IPv4-only and unencrypted limitations are documented |
+  | `tokio` | `frame-transport`, `frame-media`, `frame-runtime` | Async runtime, timers, bounded channel, stop signal, and Ctrl+C handling | Required by `rsrt`; M4 uses it for the receiver transport work loop, bounded feed channel, stop watch, and Ctrl+C. Workspace features: `macros`, `rt`, `rt-multi-thread`, `signal`, `sync`, `time` |
+  | `gstreamer` | `frame-media` | Safe Rust bindings for GStreamer core, pipeline elements, pads, bus, buffers, and caps | GStreamer owns media processing per the specification; `gstreamer-rs` 0.25 is safe Rust (no `unsafe` in FRAME code), supports GStreamer 1.14+, and links the GStreamer runtime dynamically |
+  | `gstreamer-app` | `frame-media` | `AppSrc` binding for feeding SRT payloads into GStreamer | Official `gstreamer-rs` appsrc crate from the same 0.25 release; avoids custom C bindings |
   | `clap` | `frame-runtime` | Command-line flags | Reliable, validated CLI parsing |
   | `cc` (build only) | `frame-native` | Compile the C++ component with the platform compiler | Standard cross-platform build helper for a small C ABI library; avoids OS-specific build scripts |
 
-  `tokio-util` and `anyhow` are not added: typed errors are used throughout and
-  `tokio` itself is present only because `rsrt` requires it.
-- **Communication interfaces:** in-process Rust library APIs; the transport-
-  neutral listener/connection API in `frame-transport` (SRT backend) for network
-  media; the C ABI in `native/cpp/include/frame_native.h` for the C++ component;
-  JSON Lines IPC v1 for the optional Go helper; matching JSON contract types for
-  the future TypeScript frontend.
+  `tokio-util` and `anyhow` are not added: typed errors are used throughout.
+  `tokio` is required by `rsrt` and is reused for the M4 receiver transport
+  loop, bounded feed channel, stop signal, and Ctrl+C handling.
+- **Communication interfaces:** in-process Rust library APIs (`frame-media`
+  exposes `ReceiverPipeline`, `ReceiverOutput`, `ReceiverStats`, `MediaError`,
+  and `probe_capabilities`; `frame-runtime --receive` uses them); the
+  transport-neutral listener/connection API in `frame-transport` (SRT backend)
+  for network media; the C ABI in `native/cpp/include/frame_native.h` for the
+  C++ component; JSON Lines IPC v1 for the optional Go helper; matching JSON
+  contract types for the future TypeScript frontend.
 - **Build requirements:** Rust 1.98.1 with `rustfmt` and `clippy`; a C++17
-  compiler (Apple clang, GCC, or MSVC) for `frame-native`. The SRT transport
-  uses pure-Rust `rsrt`, so libsrt is not required. Go 1.27+ is needed only for
-  the optional Go helper test, Node.js 24+ only for the TypeScript contract
-  test, and FFmpeg with libsrt only for the ignored interoperability tests.
-  GStreamer development libraries will be needed from the media engine
-  milestones; no OS packages are installed by this repository.
+  compiler (Apple clang, GCC, or MSVC) for `frame-native`; GStreamer 1.14+
+  development files and runtime plugins from base, good, bad, and libav plus
+  `pkg-config`/`pkgconf` to build `frame-media` and run receiver tests. CI
+  installs GStreamer on Ubuntu (apt), macOS (`brew install gstreamer`), and
+  Windows (official 1.26.11 MSVC runtime and development MSIs); local M4
+  verification used the official 1.26.11 packages extracted under gitignored
+  `.toolchains` with a locally built `pkgconf`, so no host OS packages were
+  installed. The SRT transport uses pure-Rust `rsrt`, so libsrt is not required.
+  Go 1.27+ is needed only for the optional Go helper test, Node.js 24+ only for
+  the TypeScript contract test, and FFmpeg with libsrt only for the ignored
+  interoperability tests and manual receiver checks.
 - **Failure behavior:** invalid configuration returns a typed `ConfigError`
   naming the field; invalid lifecycle transitions return `RuntimeError`
   (`already running` or `not running`); logging initialization returns
@@ -74,13 +88,17 @@ the repository only when a milestone needs them.
   closed pipe, JSON, protocol, remote error, helper exit); transport failures
   return `TransportError` (invalid settings, IPv6 unsupported, bind, connect
   timeout, peer rejection, connect failure, closed, I/O, oversized payload,
-  exhausted reconnect attempts) and update `ConnectionState`. Media pipeline
-  failure policy arrives in M4.
+  exhausted reconnect attempts) and update `ConnectionState`. Media failures
+  return `MediaError` (GStreamer init, missing element, pipeline, state,
+  transport, already running, not running, thread); receiver bus and transport
+  errors are recorded in `ReceiverStats::error` and stop the runtime loop.
 - **Platform compatibility:** pure-Rust crates are portable and forbid
   `unsafe`; only `frame-native` contains unsafe FFI blocks with `// SAFETY:`
   comments. SRT uses pure-Rust `rsrt` + `tokio` and runs loopback integration
-  tests on Linux, macOS, and Windows in CI. CI also runs Go and Node contract
-  checks. Real media pipeline platform validation arrives with M4 and M10.
+  tests on Linux, macOS, and Windows in CI. M4 receiver integration tests use
+  GStreamer null sinks and run on all three CI platforms; real display/audio
+  output was exercised only on the macOS development host and needs human
+  confirmation plus M10 cross-platform validation.
 
 ## C++ — native integrations
 

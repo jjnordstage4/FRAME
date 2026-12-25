@@ -1,11 +1,19 @@
 # FRAME Performance
 
 Performance claims must be measured, not assumed. **No performance benchmark has
-been run as of M3.** There are no media pipelines yet. `frame-transport`
-exposes SRT statistics (packets/bytes sent and received, retransmissions,
-sender/receiver drops, receive loss, RTT, RTT variance, and negotiated TSBPD
-latency) for later measurements, but no throughput or latency numbers have
-been measured; do not quote any.
+been run as of M4.** The receiver pipeline exists, but no CPU, GPU, memory,
+throughput, latency, or jitter measurements have been taken; do not quote any.
+A local functional smoke test decoded a 6-second 320x180 30 fps H.264 +
+48 kHz mono AAC stream at real time (180 video frames, 283 audio buffers), and
+a 3-second run with display/audio sinks decoded 85 frames and 137 audio
+buffers; these are functional checks, not benchmarks, and include no resource
+measurements. `frame-transport` exposes SRT statistics (packets/bytes sent and
+received, retransmissions, sender/receiver drops, receive loss, RTT, RTT
+variance, and negotiated TSBPD latency), and `ReceiverStats` adds decoded video
+frame and audio buffer counts plus decoded dimensions and audio format, for
+later measurements. M4 prefers software `avdec_h264`/`avdec_aac` when
+available and falls back to `vtdec`/`openh264dec`/`faad`; hardware acceleration
+is not discovered or claimed in M4 (planned for M7).
 
 ## Initial targets (goals, not guarantees)
 
@@ -32,7 +40,7 @@ networks. It must never be advertised as guaranteed.
   fallback when available and allowed, and never silently pretend hardware
   acceleration is active.
 
-## Measurements to collect (from M4 onward)
+## Measurements to collect (from M4 onward; M4 has basic counters only)
 
 Resource: CPU usage, memory usage, encoder and decoder utilization where
 exposed, frames received, displayed, and dropped, encoding bitrate, network

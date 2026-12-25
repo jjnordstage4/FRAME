@@ -4,17 +4,19 @@ FRAME is one application. Sender, Receiver, Combined, and Headless modes are not
 separate products; they use the same Rust runtime and the same GStreamer media
 engine.
 
-Current status: **M0, foundational M1, M2, and M3 complete.** This document
-describes the target architecture and marks what exists now.
+Current status: **M0, foundational M1, M2, M3, and the M4 receiver MVP are
+implemented.** This document describes the target architecture and marks what
+exists now. M4 display/audio output ran with real sinks on macOS, but a human
+visual and audible check is still pending.
 
 ## Layers
 
 | Layer | Technology | Responsibility | Status |
 | --- | --- | --- | --- |
 | 1. Desktop interface | Tauri + TypeScript/JavaScript/HTML/CSS | Interface; sends commands and receives events | Contract types and Node test exist (UI is M9) |
-| 2. Application runtime | Rust | Lifecycle, configuration, state, IPC, logging, errors, capabilities, device coordination, transport abstraction, pipeline supervision, security | Foundation exists (`frame-core`, `frame-runtime`); transport abstraction exists in `frame-transport` (M3) |
-| 3. Media engine | GStreamer | Sources, capture, encode/decode, demux/mux, parsing, queues, sync, conversion, sinks | Planned (M4/M5) |
-| 4. Transport | SRT first, behind an abstraction | Network media transport | Implemented for SRT (`frame-transport`, M3): caller/listener, IPv4, unencrypted; pipeline wiring is M4/M5 |
+| 2. Application runtime | Rust | Lifecycle, configuration, state, IPC, logging, errors, capabilities, device coordination, transport abstraction, pipeline supervision, security | Foundation exists (`frame-core`, `frame-runtime`); transport abstraction exists in `frame-transport` (M3); `--receive` runs the receiver pipeline (M4) |
+| 3. Media engine | GStreamer | Sources, capture, encode/decode, demux/mux, parsing, queues, sync, conversion, sinks | Receiver pipeline exists (`frame-media`, M4); sender/capture planned (M5) |
+| 4. Transport | SRT first, behind an abstraction | Network media transport | Implemented for SRT (`frame-transport`, M3): caller/listener, IPv4, unencrypted; wired to the M4 receiver pipeline |
 | 5. Platform integrations | C++ and native APIs | Native capture, hardware acceleration, device enumeration | Minimal C ABI foundation exists (`native/cpp`, `frame-native`); capture/acceleration planned |
 | 6. Supporting services | Go services, Python tools | Optional networking services, tests, benchmarks | Optional Go `frame-netprobe` helper exists |
 
@@ -60,23 +62,32 @@ Modules:
   `stopped`), `RuntimeStatus`, and `RuntimeError`.
 - `capability.rs`: `CapabilityReport` skeleton; a capability is `available`
   only after real verification, never because a library claims support.
+  `CapabilityReport::current()` stays conservative; `frame-runtime` overrides
+  `media_engine` and `srt_transport` to `available` only when its local
+  GStreamer element and SRT loopback probes succeed (M4).
 
 `runtime/rust` builds the `frame-runtime` binary:
 
 ```text
-frame-runtime [--config PATH] [--mode MODE] [--headless] [--check]
+frame-runtime [--config PATH] [--mode MODE] [--headless] [--check] [--receive]
 ```
 
 It loads and validates configuration, applies overrides, initializes logging,
-probes the native component, starts the runtime, prints status and the
-capability skeleton, and stops the runtime. IPC servers, listening sockets, and
-media pipelines are not wired into the runtime binary yet; M3 transport
-connectivity exists as the `frame-transport` library.
+probes the native component and local media/transport capabilities, starts the
+runtime, prints status and capabilities, and stops the runtime. Without
+`--receive` it opens no listening socket and starts no media pipeline. With
+`--receive` it starts the M4 receiver pipeline (SRT input and GStreamer decode
+to display/audio, or to null sinks with `--headless`) and runs until Ctrl+C or
+a pipeline/transport error. IPC servers are not wired into the runtime binary
+yet; M3 transport connectivity is used by the M4 receiver pipeline.
 
 Mode semantics: `runtime.mode` selects the configured mode.
 `runtime.headless = true` (or `mode = "headless"`) makes the effective runtime
 mode `headless`, because the desktop interface is not launched. The media role
-of a headless run is taken from the configuration sections.
+of a headless run is taken from the configuration sections. `--receive` checks
+the configured mode, not the effective headless mode: configured `sender` is
+rejected even with `--headless`, while `receiver`, `combined`, and `headless`
+run the receiver pipeline.
 
 ## Cross-language integration foundations (M2)
 
@@ -199,9 +210,78 @@ modules without changing runtime code that uses these types.
   ignored tests stream real MPEG-TS video between FRAME and FFmpeg/libsrt in
   both directions.
 - Limitations: IPv4 only, live mode only, no passphrase encryption, access
-  control, or stream ID configuration yet, and not yet wired into the runtime
-  binary or GStreamer pipelines. See
-  [ADR 0003](ADR/0003-srt-transport-implementation.md).
+  control, or stream ID configuration yet. At the end of M3 it was not yet
+  wired into the runtime binary or GStreamer pipelines; M4 uses it in the
+  receiver pipeline below. See [ADR 0003](ADR/0003-srt-transport-implementation.md).
+
+## Receiver MVP (M4)
+
+`crates/frame-media` is the GStreamer media engine layer for M4. It forbids
+`unsafe` and uses the safe `gstreamer` 0.25 and `gstreamer-app` 0.25 bindings
+(the bindings support GStreamer 1.14+). The receiver pipeline is:
+
+```text
+SRT listener/caller (frame-transport, rsrt, tokio thread)
+  -> bounded tokio channel (64 payloads)
+  -> feeder thread -> appsrc (live, time format, do-timestamp, block, max 2,000,000 bytes / 2 s)
+  -> tsdemux
+       video/x-h264 -> queue (64 buffers / 2,000,000 bytes / 1 s) -> h264parse
+                    -> avdec_h264 | vtdec | openh264dec -> videoconvert -> autovideosink | fakesink
+       audio/mpeg (AAC, audio.enabled=true)
+                    -> queue (same bounds) -> aacparse -> avdec_aac | faad
+                    -> audioconvert -> audioresample -> autoaudiosink | fakesink
+       other pads, or audio when disabled -> fakesink drain
+```
+
+- `ReceiverOutput::DisplayAndAudio` uses the GStreamer auto-selected platform
+  sinks; `ReceiverOutput::Null` uses `fakesink(sync=false, async=false)` for
+  headless runs and tests. `frame-runtime --receive` selects `Null` when the
+  runtime is headless and `DisplayAndAudio` otherwise.
+- Required elements are validated before pipeline construction; missing
+  elements return `MediaError::MissingElement`. Transport settings errors map
+  to `MediaError::Transport`.
+- Backpressure is explicit: `appsrc` blocks when its byte/time limits are
+  reached, the bounded tokio channel slows the SRT receive loop, and branch
+  queues apply GStreamer backpressure. Payloads are received SRT packets of at
+  most 1456 bytes with the default MSS.
+- `ReceiverStats` reports `video_frames`, `audio_buffers`, decoded
+  `video_width`/`video_height`, `audio_sample_rate`/`audio_channels`, a
+  `TransportStats` snapshot, `eos`, and `error`. Pad probes on decoder source
+  pads count buffers and read caps; the bus is drained for errors, EOS, and
+  warnings. `frame-runtime --receive` prints status and counts each second.
+- Lifecycle: `ReceiverPipeline::new(config, output)`, `start()`, `stats()`, and
+  `stop()`. `MediaError` has variants for initialization, missing element,
+  pipeline, state, transport, already running, not running, and thread errors.
+  `stop()` signals the transport watch channel, waits up to 800 ms for worker
+  threads, drains EOS up to 800 ms, sets the pipeline to `Null`, and joins
+  threads. `Drop` stops a running pipeline. `frame-runtime --receive` installs
+  a Ctrl+C handler and stops gracefully.
+- Listener behavior: after a caller ends or disconnects, the transport returns
+  to `accept` and waits for the next caller while the GStreamer pipeline stays
+  alive. Caller behavior: `connect_with_reconnect` retries with configured
+  backoff and reconnects after a drop. The transport loop reports errors
+  through `ReceiverStats::error` and stops the runtime.
+- Capability probe: `probe_capabilities(audio_enabled, output)` initializes
+  GStreamer, checks the required receiver elements, and binds an ephemeral SRT
+  listener on `127.0.0.1:0`. `frame-runtime` reports `media_engine` and
+  `srt_transport` as `available` only when those checks succeed.
+- Verification: the 2-second MPEG-TS fixture (`receiver_2s.ts`: 320x180 30 fps
+  H.264, 48 kHz mono AAC) is carried over real loopback SRT in tests for both
+  listener and caller receivers with `ReceiverOutput::Null`. Further tests
+  cover IPv6 rejection, capability probing, and invalid lifecycle transitions.
+  Locally, FFmpeg/libsrt sent live synthetic streams to `frame-runtime
+  --receive` with null and display/audio outputs. Automated tests do not verify
+  pixels or sound: the macOS display/audio run selected `glimagesink` and
+  `osxaudiosink` and consumed media without bus errors, but a human check is
+  still required. On macOS, `autovideosink` warns that `NSApplication` should
+  run on the main thread; window/event-loop ownership belongs to the desktop
+  shell (M9). `osxvideosink` was not used because a bare pipeline without
+  `prepare-xwindow-id` handling stalled.
+- Limitations: H.264/AAC MPEG-TS only; SRT is IPv4-only and unencrypted; no
+  per-session pipeline reset after a listener peer ends; no recording,
+  forwarding, sender, hardware acceleration, IPC commands, or GUI; no malformed
+  input/fuzz testing yet. See
+  [ADR 0004](ADR/0004-gstreamer-receiver-pipeline.md).
 
 ## IPC (contract exists; runtime transport planned for M8)
 

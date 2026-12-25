@@ -1,2 +1,4 @@
 # Normalize text files to LF on every platform so rustfmt --check is stable.
 * text=auto eol=lf
+# MPEG-TS test fixture; the .ts extension here is not TypeScript.
+crates/frame-media/tests/fixtures/*.ts binary
