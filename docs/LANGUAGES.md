@@ -56,7 +56,7 @@ the repository only when a milestone needs them.
   for the optional Go helper; matching JSON contract types for the future
   TypeScript frontend.
 - **Build requirements:** Rust 1.98.1 with `rustfmt` and `clippy`; a C++17
-  compiler (Apple clang, GCC, or MSVC) for `frame-native`. Go 1.22+ is needed
+  compiler (Apple clang, GCC, or MSVC) for `frame-native`. Go 1.27+ is needed
   only for the optional Go helper test, Node.js 24+ only for the TypeScript
   contract test. GStreamer development libraries will be needed from the media
   engine milestones; no OS packages are installed by this repository.
@@ -114,7 +114,7 @@ the repository only when a milestone needs them.
   measurable advantage.
 - **Current integration (M2):** `services/go/netprobe` is the optional helper
   `frame-netprobe` (module
-  `github.com/jjnordstage4/frame/services/go/netprobe`, Go 1.22+, standard
+  `github.com/jjnordstage4/frame/services/go/netprobe`, Go 1.27+, standard
   library only). It implements protocol v1 over JSON Lines on stdin/stdout:
   `netprobe.ping` echoes a nonce with service/version info; `netprobe.tcp_check`
   dials a host/port with a bounded timeout (1–10000 ms, default 1000 ms) and
@@ -132,7 +132,7 @@ the repository only when a milestone needs them.
   listens on no socket; its only channels are stdin/stdout/stderr.
 - **Dependencies:** Go standard library only; no third-party modules and no
   `go.sum`.
-- **Build requirements:** Go 1.22+ (`cd services/go/netprobe && go build -o
+- **Build requirements:** Go 1.27+ (`cd services/go/netprobe && go build -o
   frame-netprobe .`). The Rust integration test runs `go build` automatically
   when Go is available (`FRAME_GO` overrides the executable) and skips with a
   message otherwise.
@@ -140,9 +140,11 @@ the repository only when a milestone needs them.
   returns `Closed`; malformed messages return `Json` or `Protocol`; structured
   remote errors map to `IpcError::Remote`; a non-zero helper exit maps to
   `HelperExited`. The Rust runtime keeps working when the helper is absent.
-- **Platform compatibility:** pure standard-library Go; CI installs Go 1.22.x
-  and runs `go test ./...` plus the Rust/Go integration test on Linux, macOS,
-  and Windows.
+- **Platform compatibility:** pure standard-library Go; CI installs the Go
+  version declared in `services/go/netprobe/go.mod` (1.27.x) and runs
+  `go test ./...` plus the Rust/Go integration test on Linux, macOS, and
+  Windows. Go 1.27+ is required because older Go linkers produced helper
+  binaries that `macos-26-arm64` dyld rejects with a missing `LC_UUID` error.
 
 ## TypeScript and JavaScript — desktop interface
 

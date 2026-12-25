@@ -103,7 +103,7 @@ networking, runtime IPC transport, recording, hardware acceleration, or GUI.
 - Rust 1.98.1 with `rustfmt` and `clippy` (installed by `rustup`; pinned in
   `rust-toolchain.toml`).
 - A C++17 compiler (Apple clang, GCC, or MSVC) to build the native component.
-- Optional: Go 1.22+ to build and test the optional `frame-netprobe` helper.
+- Optional: Go 1.27+ to build and test the optional `frame-netprobe` helper.
 - Optional: Node.js 24+ to run the TypeScript contract test.
 - GStreamer is not needed yet; it arrives with the media engine milestones.
 

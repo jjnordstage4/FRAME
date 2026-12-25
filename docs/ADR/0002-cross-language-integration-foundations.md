@@ -38,7 +38,7 @@ milestones. The optional Go part must still be buildable and testable.
    event envelope. Error codes are stable snake_case identifiers; messages carry
    no secrets.
 4. **Optional Go helper:** add `services/go/netprobe`, a standard-library-only
-   Go 1.22+ command that implements v1 over stdin/stdout with
+   Go 1.27+ command that implements v1 over stdin/stdout with
    `netprobe.ping` and `netprobe.tcp_check`. `frame-ipc::GoNetprobe` supervises
    the process and validates responses. The helper is optional: `frame-runtime`
    does not depend on Go or `frame-ipc`, and the Rust/Go integration test skips

@@ -51,7 +51,7 @@ specification is the source of truth for scope, milestones, and constraints.
   only through `frame-ipc`; the TypeScript contract is
   `apps/desktop/src/contract.ts`. The Rust runtime must keep working without the
   Go component. The Tauri UI does not exist until M9.
-- Optional tools: Go 1.22+ is needed only for the optional Go helper and its
+- Optional tools: Go 1.27+ is needed only for the optional Go helper and its
   Rust/Go communication test. Node.js 24+ is needed only for the TypeScript
   contract test. Do not install GStreamer or other system packages without user
   approval.
