@@ -4,7 +4,7 @@ FRAME is one application. Sender, Receiver, Combined, and Headless modes are not
 separate products; they use the same Rust runtime and the same GStreamer media
 engine.
 
-Current status: **M0, foundational M1, and M2 complete.** This document
+Current status: **M0, foundational M1, M2, and M3 complete.** This document
 describes the target architecture and marks what exists now.
 
 ## Layers
@@ -12,9 +12,9 @@ describes the target architecture and marks what exists now.
 | Layer | Technology | Responsibility | Status |
 | --- | --- | --- | --- |
 | 1. Desktop interface | Tauri + TypeScript/JavaScript/HTML/CSS | Interface; sends commands and receives events | Contract types and Node test exist (UI is M9) |
-| 2. Application runtime | Rust | Lifecycle, configuration, state, IPC, logging, errors, capabilities, device coordination, transport abstraction, pipeline supervision, security | Foundation exists (`frame-core`, `frame-runtime`) |
+| 2. Application runtime | Rust | Lifecycle, configuration, state, IPC, logging, errors, capabilities, device coordination, transport abstraction, pipeline supervision, security | Foundation exists (`frame-core`, `frame-runtime`); transport abstraction exists in `frame-transport` (M3) |
 | 3. Media engine | GStreamer | Sources, capture, encode/decode, demux/mux, parsing, queues, sync, conversion, sinks | Planned (M4/M5) |
-| 4. Transport | SRT first, behind an abstraction | Network media transport | Planned (M3) |
+| 4. Transport | SRT first, behind an abstraction | Network media transport | Implemented for SRT (`frame-transport`, M3): caller/listener, IPv4, unencrypted; pipeline wiring is M4/M5 |
 | 5. Platform integrations | C++ and native APIs | Native capture, hardware acceleration, device enumeration | Minimal C ABI foundation exists (`native/cpp`, `frame-native`); capture/acceleration planned |
 | 6. Supporting services | Go services, Python tools | Optional networking services, tests, benchmarks | Optional Go `frame-netprobe` helper exists |
 
@@ -70,7 +70,8 @@ frame-runtime [--config PATH] [--mode MODE] [--headless] [--check]
 It loads and validates configuration, applies overrides, initializes logging,
 probes the native component, starts the runtime, prints status and the
 capability skeleton, and stops the runtime. IPC servers, listening sockets, and
-media pipelines do not exist yet.
+media pipelines are not wired into the runtime binary yet; M3 transport
+connectivity exists as the `frame-transport` library.
 
 Mode semantics: `runtime.mode` selects the configured mode.
 `runtime.headless = true` (or `mode = "headless"`) makes the effective runtime
@@ -133,18 +134,74 @@ of a headless run is taken from the configuration sections.
 See [PROTOCOL.md](PROTOCOL.md) for the exact wire contract, error conventions,
 and limits.
 
-## Transport abstraction
+## Transport abstraction (M3)
 
-SRT is the first transport. The runtime accesses transports through an
-abstraction so RTP, UDP, TCP, WebRTC, or RTMP/RTMPS can be added later without
-redesigning the application. Only SRT is required for the MVP and no transport
-code exists yet.
+`crates/frame-transport` is GUI-independent, forbids `unsafe`, and is the only
+crate that knows about an SRT implementation. The runtime-facing API is
+transport-neutral:
 
-SRT MVP requirements: caller mode, listener mode, connection status, connection
-timeout, reconnection strategy, disconnect handling, error reporting, latency
-configuration, stream statistics, input validation, configurable address and
-port. A successful socket connection does not prove that media flows; tests
-must verify real media.
+- `TransportSettings` selects a backend (`Srt(SrtSettings)` for M3) and
+  converts from `frame_core::TransportConfig`.
+- `TransportListener` has `bind`, `local_addr`, and `accept`.
+- `TransportConnection` has `connect` (one attempt),
+  `connect_with_reconnect`, `peer_addr`, `state`, `max_payload`, `stats`,
+  `send`, `recv`, and `close`.
+- Shared types: `ConnectionState` (`connected`, `disconnected`, `failed`),
+  `TransportStats`, `ReconnectPolicy`, and `TransportError`.
+
+New transports (for example RTP, UDP, or WebRTC) add enum variants and backend
+modules without changing runtime code that uses these types.
+
+### SRT backend (M3)
+
+- Implemented with the pure-Rust `rsrt` 0.4 crate in live mode and tokio. This
+  avoids native libsrt, GStreamer, and OS package dependencies in M3; the
+  backend interoperates with libsrt (verified locally with FFmpeg/libsrt in
+  both directions).
+- Caller and listener support, IPv4 only. IPv6 configuration is accepted by
+  the generic configuration schema but rejected by the SRT backend with
+  `TransportError::UnsupportedAddressFamily`.
+- Settings: `role`, IPv4 `address`, `port` (a listener may use `0` through the
+  library for an ephemeral port; configuration still requires 1–65535 and a
+  caller rejects `0`), `latency` (TSBPD), `connect_timeout`,
+  `peer_idle_timeout`, and `reconnect` policy.
+- Default MSS is 1500 bytes, so one send accepts at most 1456 payload bytes.
+  Larger payloads return `PayloadTooLarge` before touching the socket.
+- Lifecycle: `bind` -> `accept` or `connect` -> `Connected`. A clean peer
+  shutdown makes `recv` return `Ok(None)` and moves state to `Disconnected`;
+  `Closed` errors map to `Disconnected` and other I/O errors map to `Failed`.
+  `close` consumes the connection and performs a graceful SRT shutdown.
+- Reconnection: `connect_with_reconnect` retries a failed caller connection
+  with delay `min(initial_ms * 2^(attempt - 1), max_ms)` and a bounded attempt
+  count (attempts include the first; `0` means unlimited, maximum 1000 from
+  configuration). It returns `(connection, attempts)` on success and
+  `ReconnectExhausted { attempts, last_error }` when all attempts fail. After
+  an established connection drops, calling `connect_with_reconnect` again
+  reconnects; no background auto-reconnect task exists until pipeline
+  supervision (M4/M5).
+- Statistics: `TransportStats` exposes packets/bytes sent and received,
+  retransmitted packets, sender/receiver drops, receive loss, RTT, RTT
+  variance, RTT sampled flag, and negotiated TSBPD latency.
+- Error reporting: `TransportError` covers invalid settings, unsupported
+  address family, bind failure, connect timeout, peer rejection with SRT code,
+  connect failure, closed connection, transport I/O, oversized payload, and
+  exhausted reconnect attempts. Lifecycle logs include addresses, states, and
+  errors, never payload content.
+- Validation: `SrtSettings::validate` rejects zero latency/timeouts, a caller
+  port of 0, invalid reconnect bounds, and more than 1000 reconnect attempts.
+  `frame-core` validates the same bounds from TOML before transport settings
+  are created, plus `reconnect_max_ms >= reconnect_initial_ms`.
+- Tests: unit tests for settings conversion, IPv6 rejection, backoff schedule,
+  and validation; integration tests with real loopback SRT connections for
+  bidirectional payload flow (20 x 1316-byte messages, byte-for-byte checks,
+  statistics), connect timeout, retry until listener start, reconnect after
+  peer close, retry exhaustion, bind failure, and role mismatch. Optional
+  ignored tests stream real MPEG-TS video between FRAME and FFmpeg/libsrt in
+  both directions.
+- Limitations: IPv4 only, live mode only, no passphrase encryption, access
+  control, or stream ID configuration yet, and not yet wired into the runtime
+  binary or GStreamer pipelines. See
+  [ADR 0003](ADR/0003-srt-transport-implementation.md).
 
 ## IPC (contract exists; runtime transport planned for M8)
 
@@ -168,9 +225,14 @@ Validation errors name the dotted field.
 | `runtime.headless` | boolean | `false` | `true` or `false`; `true` forces the effective mode to `headless` |
 | `transport.protocol` | string | `"srt"` | `srt` (only protocol in the MVP) |
 | `transport.role` | string | `"listener"` | `listener`, `caller` |
-| `transport.address` | IP address | `"0.0.0.0"` | Valid IPv4 or IPv6 address; a caller cannot use an unspecified address |
+| `transport.address` | IP address | `"0.0.0.0"` | Valid IPv4 or IPv6 address; a caller cannot use an unspecified address. The M3 SRT backend accepts IPv4 only and rejects IPv6 with a typed transport error |
 | `transport.port` | integer | `9000` | 1–65535 |
 | `transport.latency_ms` | integer | `120` | 20–8000 |
+| `transport.connect_timeout_ms` | integer | `3000` | 100–60000; handshake timeout per caller attempt |
+| `transport.peer_idle_timeout_ms` | integer | `5000` | 1000–60000; close the connection after this long without a peer packet |
+| `transport.reconnect_initial_ms` | integer | `500` | 50–60000; delay before the first retry and base of the exponential backoff |
+| `transport.reconnect_max_ms` | integer | `8000` | 50–60000; must be >= `transport.reconnect_initial_ms` |
+| `transport.reconnect_max_attempts` | integer | `5` | 0–1000; total caller attempts including the first; `0` means unlimited |
 | `video.width` | integer | `1280` | 16–7680, even |
 | `video.height` | integer | `720` | 16–4320, even |
 | `video.fps` | integer | `30` | 1–240 |

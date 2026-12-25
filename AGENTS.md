@@ -39,8 +39,8 @@ specification is the source of truth for scope, milestones, and constraints.
 
 ## Working in this repository
 
-- Current state: **M0, foundational M1, and M2 complete.** Do not start M3 or
-  later work until the user authorizes it.
+- Current state: **M0, foundational M1, M2, and M3 complete.** Do not start M4
+  or later work until the user authorizes it.
 - Runtime language: Rust 1.98.1 (`rust-toolchain.toml`).
 - Unsafe policy: pure-Rust crates forbid `unsafe` with
   `#![forbid(unsafe_code)]`. `frame-native` is the only crate allowed to contain
@@ -50,11 +50,15 @@ specification is the source of truth for scope, milestones, and constraints.
   `frame_native.h`; Go is an optional helper in `services/go/netprobe` reached
   only through `frame-ipc`; the TypeScript contract is
   `apps/desktop/src/contract.ts`. The Rust runtime must keep working without the
-  Go component. The Tauri UI does not exist until M9.
+  Go component. The Tauri UI does not exist until M9. `crates/frame-transport`
+  is a pure-Rust crate with a transport-neutral API and a pure-Rust SRT backend
+  (`rsrt`); it contains no unsafe code and is not yet wired into the runtime
+  binary or media pipelines.
 - Optional tools: Go 1.27+ is needed only for the optional Go helper and its
   Rust/Go communication test. Node.js 24+ is needed only for the TypeScript
-  contract test. Do not install GStreamer or other system packages without user
-  approval.
+  contract test. FFmpeg with libsrt is optional and used only by ignored
+  interoperability tests in `frame-transport`. Do not install GStreamer or
+  other system packages without user approval.
 - Before finishing a change, run:
 
   ```bash

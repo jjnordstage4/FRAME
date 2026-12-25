@@ -13,6 +13,9 @@ reporting conventions, and the media transport boundary.
 - The desktop-to-runtime transport (Unix domain socket on Linux/macOS, Windows
   named pipe on Windows) is not implemented yet; it is planned for M8. No
   runtime command below is reachable over IPC yet.
+- Media transport (M3): `frame-transport` provides the transport-neutral
+  listener/connection API and the SRT backend. SRT is not the control protocol
+  and has no IPC messages yet.
 
 ## Wire format
 
@@ -214,10 +217,15 @@ config.update
 
 ## Media transport boundary
 
-Network media uses SRT first, behind a transport abstraction in the Rust
-runtime. SRT is not the control protocol: connection and statistics messages are
-separate from media packets. Future transports may include RTP, UDP, TCP,
-WebRTC, and RTMP/RTMPS, but only SRT is required for the MVP.
+Network media uses SRT first, behind the transport abstraction in
+`crates/frame-transport` (M3). The abstraction exposes transport-neutral
+`TransportSettings`, `TransportListener`, and `TransportConnection` APIs plus
+shared state, reconnect, statistics, and error types; SRT is the only backend
+so far. The SRT backend is live-mode, IPv4-only, and currently unencrypted, and
+it is not yet connected to `frame-runtime` commands or media pipelines. SRT is
+not the control protocol: connection and statistics messages are separate
+from media packets. Future transports may include RTP, UDP, TCP, WebRTC, and
+RTMP/RTMPS, but only SRT is required for the MVP.
 
 ## Related decisions
 
@@ -225,3 +233,5 @@ WebRTC, and RTMP/RTMPS, but only SRT is required for the MVP.
   one application, language boundaries.
 - [ADR 0002](ADR/0002-cross-language-integration-foundations.md) — C ABI,
   versioned JSON Lines IPC, optional Go helper, TypeScript contract.
+- [ADR 0003](ADR/0003-srt-transport-implementation.md) — transport-neutral
+  abstraction and pure-Rust SRT backend (`rsrt`), limitations.

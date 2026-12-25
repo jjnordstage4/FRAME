@@ -1,7 +1,11 @@
 # FRAME Performance
 
 Performance claims must be measured, not assumed. **No performance benchmark has
-been run as of the M1 foundation.** There are no media pipelines yet.
+been run as of M3.** There are no media pipelines yet. `frame-transport`
+exposes SRT statistics (packets/bytes sent and received, retransmissions,
+sender/receiver drops, receive loss, RTT, RTT variance, and negotiated TSBPD
+latency) for later measurements, but no throughput or latency numbers have
+been measured; do not quote any.
 
 ## Initial targets (goals, not guarantees)
 

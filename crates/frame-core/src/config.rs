@@ -26,6 +26,23 @@ pub const MIN_SRT_LATENCY_MS: u32 = 20;
 /// Upper bound for `transport.latency_ms`.
 pub const MAX_SRT_LATENCY_MS: u32 = 8000;
 
+/// Bounds for `transport.connect_timeout_ms`.
+pub const MIN_CONNECT_TIMEOUT_MS: u32 = 100;
+/// Upper bound for `transport.connect_timeout_ms`.
+pub const MAX_CONNECT_TIMEOUT_MS: u32 = 60_000;
+
+/// Bounds for `transport.peer_idle_timeout_ms`.
+pub const MIN_PEER_IDLE_TIMEOUT_MS: u32 = 1000;
+/// Upper bound for `transport.peer_idle_timeout_ms`.
+pub const MAX_PEER_IDLE_TIMEOUT_MS: u32 = 60_000;
+
+/// Bounds for `transport.reconnect_initial_ms` and `transport.reconnect_max_ms`.
+pub const MIN_RECONNECT_BACKOFF_MS: u32 = 50;
+/// Upper bound for `transport.reconnect_initial_ms` and `transport.reconnect_max_ms`.
+pub const MAX_RECONNECT_BACKOFF_MS: u32 = 60_000;
+/// Maximum accepted `transport.reconnect_max_attempts`. Zero means unlimited.
+pub const MAX_RECONNECT_ATTEMPTS: u32 = 1000;
+
 /// Minimum width and height accepted for video.
 pub const MIN_VIDEO_DIMENSION: u32 = 16;
 /// Maximum accepted video width.
@@ -153,6 +170,17 @@ pub struct TransportConfig {
     pub port: u16,
     /// SRT latency in milliseconds.
     pub latency_ms: u32,
+    /// Caller handshake timeout per connection attempt, in milliseconds.
+    pub connect_timeout_ms: u32,
+    /// Close the connection after this long without any packet from the peer.
+    pub peer_idle_timeout_ms: u32,
+    /// Delay before the first reconnect retry and the base of the exponential
+    /// backoff, in milliseconds.
+    pub reconnect_initial_ms: u32,
+    /// Maximum reconnect delay between attempts, in milliseconds.
+    pub reconnect_max_ms: u32,
+    /// Total connection attempts, including the first. `0` means unlimited.
+    pub reconnect_max_attempts: u32,
 }
 
 impl Default for TransportConfig {
@@ -163,6 +191,11 @@ impl Default for TransportConfig {
             address: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
             port: 9000,
             latency_ms: 120,
+            connect_timeout_ms: 3000,
+            peer_idle_timeout_ms: 5000,
+            reconnect_initial_ms: 500,
+            reconnect_max_ms: 8000,
+            reconnect_max_attempts: 5,
         }
     }
 }
@@ -369,6 +402,43 @@ impl FrameConfig {
                 message: format!("must be between {MIN_SRT_LATENCY_MS} and {MAX_SRT_LATENCY_MS}"),
             });
         }
+        validate_u32_range(
+            "transport.connect_timeout_ms",
+            transport.connect_timeout_ms,
+            MIN_CONNECT_TIMEOUT_MS,
+            MAX_CONNECT_TIMEOUT_MS,
+        )?;
+        validate_u32_range(
+            "transport.peer_idle_timeout_ms",
+            transport.peer_idle_timeout_ms,
+            MIN_PEER_IDLE_TIMEOUT_MS,
+            MAX_PEER_IDLE_TIMEOUT_MS,
+        )?;
+        validate_u32_range(
+            "transport.reconnect_initial_ms",
+            transport.reconnect_initial_ms,
+            MIN_RECONNECT_BACKOFF_MS,
+            MAX_RECONNECT_BACKOFF_MS,
+        )?;
+        validate_u32_range(
+            "transport.reconnect_max_ms",
+            transport.reconnect_max_ms,
+            MIN_RECONNECT_BACKOFF_MS,
+            MAX_RECONNECT_BACKOFF_MS,
+        )?;
+        if transport.reconnect_max_ms < transport.reconnect_initial_ms {
+            return Err(ConfigError::Validation {
+                field: "transport.reconnect_max_ms",
+                message: "must be greater than or equal to transport.reconnect_initial_ms"
+                    .to_owned(),
+            });
+        }
+        if transport.reconnect_max_attempts > MAX_RECONNECT_ATTEMPTS {
+            return Err(ConfigError::Validation {
+                field: "transport.reconnect_max_attempts",
+                message: format!("must be between 0 and {MAX_RECONNECT_ATTEMPTS}"),
+            });
+        }
         if transport.role == TransportRole::Caller && transport.address.is_unspecified() {
             return Err(ConfigError::Validation {
                 field: "transport.address",
@@ -396,6 +466,21 @@ impl FrameConfig {
         }
         Ok(())
     }
+}
+
+fn validate_u32_range(
+    field: &'static str,
+    value: u32,
+    min: u32,
+    max: u32,
+) -> Result<(), ConfigError> {
+    if !(min..=max).contains(&value) {
+        return Err(ConfigError::Validation {
+            field,
+            message: format!("must be between {min} and {max}"),
+        });
+    }
+    Ok(())
 }
 
 fn validate_dimension(field: &'static str, value: u32, max: u32) -> Result<(), ConfigError> {
@@ -477,6 +562,11 @@ enabled = false
         assert_eq!(config.transport.address, IpAddr::V4(Ipv4Addr::UNSPECIFIED));
         assert_eq!(config.transport.port, 9000);
         assert_eq!(config.transport.latency_ms, 120);
+        assert_eq!(config.transport.connect_timeout_ms, 3000);
+        assert_eq!(config.transport.peer_idle_timeout_ms, 5000);
+        assert_eq!(config.transport.reconnect_initial_ms, 500);
+        assert_eq!(config.transport.reconnect_max_ms, 8000);
+        assert_eq!(config.transport.reconnect_max_attempts, 5);
         assert_eq!(config.video.width, 1280);
         assert_eq!(config.video.height, 720);
         assert_eq!(config.video.fps, 30);
@@ -565,6 +655,89 @@ enabled = false
             let text = format!("[transport]\nlatency_ms = {latency}\n");
             assert!(parse(&text).is_ok(), "latency {latency} must be accepted");
         }
+    }
+
+    #[test]
+    fn rejects_invalid_transport_timeouts_and_backoff() {
+        let cases = [
+            (
+                "connect_timeout_ms",
+                MIN_CONNECT_TIMEOUT_MS - 1,
+                "transport.connect_timeout_ms",
+            ),
+            (
+                "connect_timeout_ms",
+                MAX_CONNECT_TIMEOUT_MS + 1,
+                "transport.connect_timeout_ms",
+            ),
+            (
+                "peer_idle_timeout_ms",
+                MIN_PEER_IDLE_TIMEOUT_MS - 1,
+                "transport.peer_idle_timeout_ms",
+            ),
+            (
+                "peer_idle_timeout_ms",
+                MAX_PEER_IDLE_TIMEOUT_MS + 1,
+                "transport.peer_idle_timeout_ms",
+            ),
+            (
+                "reconnect_initial_ms",
+                MIN_RECONNECT_BACKOFF_MS - 1,
+                "transport.reconnect_initial_ms",
+            ),
+            (
+                "reconnect_initial_ms",
+                MAX_RECONNECT_BACKOFF_MS + 1,
+                "transport.reconnect_initial_ms",
+            ),
+            (
+                "reconnect_max_ms",
+                MIN_RECONNECT_BACKOFF_MS - 1,
+                "transport.reconnect_max_ms",
+            ),
+            (
+                "reconnect_max_ms",
+                MAX_RECONNECT_BACKOFF_MS + 1,
+                "transport.reconnect_max_ms",
+            ),
+        ];
+        for (key, value, field) in cases {
+            let text = format!("[transport]\n{key} = {value}\n");
+            let error = parse(&text).expect_err("out-of-bounds value must fail");
+            assert_eq!(validation_field(error), field);
+        }
+    }
+
+    #[test]
+    fn rejects_reconnect_max_below_initial() {
+        let text = "[transport]\nreconnect_initial_ms = 8000\nreconnect_max_ms = 500\n";
+        let error = parse(text).expect_err("max below initial must fail");
+        assert_eq!(validation_field(error), "transport.reconnect_max_ms");
+    }
+
+    #[test]
+    fn accepts_reconnect_boundaries_and_unlimited_attempts() {
+        let text = "[transport]\nreconnect_initial_ms = 50\nreconnect_max_ms = 50\nreconnect_max_attempts = 0\n";
+        let config = parse(text).expect("boundary values must be accepted");
+        assert_eq!(config.transport.reconnect_initial_ms, 50);
+        assert_eq!(config.transport.reconnect_max_ms, 50);
+        assert_eq!(config.transport.reconnect_max_attempts, 0);
+
+        let max = MAX_RECONNECT_BACKOFF_MS;
+        let text = format!(
+            "[transport]\nreconnect_initial_ms = {max}\nreconnect_max_ms = {max}\nreconnect_max_attempts = {MAX_RECONNECT_ATTEMPTS}\n"
+        );
+        assert!(parse(&text).is_ok());
+    }
+
+    #[test]
+    fn rejects_too_many_reconnect_attempts() {
+        let text = format!(
+            "[transport]\nreconnect_max_attempts = {}\n",
+            MAX_RECONNECT_ATTEMPTS + 1
+        );
+        let error = parse(&text).expect_err("too many attempts must fail");
+        assert_eq!(validation_field(error), "transport.reconnect_max_attempts");
     }
 
     #[test]

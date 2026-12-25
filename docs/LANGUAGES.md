@@ -8,7 +8,7 @@ the repository only when a milestone needs them.
 
 | Language | Role | Integrated now? |
 | --- | --- | --- |
-| Rust | Primary runtime, configuration, state, orchestration, IPC, logging, errors | Yes (`frame-core`, `frame-native`, `frame-ipc`, `frame-runtime`) |
+| Rust | Primary runtime, configuration, state, orchestration, IPC, logging, errors | Yes (`frame-core`, `frame-native`, `frame-ipc`, `frame-transport`, `frame-runtime`) |
 | C++ | Justified native integrations behind a C ABI | Yes — minimal C ABI v1 foundation (`native/cpp`, wrapped by `frame-native`) |
 | Go | Optional networking services outside the real-time media path | Yes — optional `frame-netprobe` helper; not required by the runtime |
 | TypeScript / JavaScript | Tauri desktop interface | Partial — contract types and Node test exist; Tauri UI planned M9 |
@@ -34,43 +34,53 @@ the repository only when a milestone needs them.
     lifecycle/state, capability report skeleton.
   - `crates/frame-native`: safe wrapper around the C++ C ABI, build script.
   - `crates/frame-ipc`: IPC v1 schema and optional Go helper client.
+  - `crates/frame-transport`: transport-neutral API and pure-Rust SRT backend
+    (`rsrt`) with lifecycle, reconnection, errors, and statistics (M3).
   - `runtime/rust`: `frame-runtime` binary.
 - **Dependencies and justification:**
 
   | Crate | Used by | Used for | Justification |
   | --- | --- | --- | --- |
-  | `serde` | `frame-core`, `frame-ipc` | Derive serialization for config, status, and IPC envelopes | Standard typed (de)serialization; listed in the specification |
-  | `serde_json` | `frame-ipc`, `frame-core` tests | JSON IPC payloads and JSON serialization tests | IPC wire format is JSON; listed in the specification |
+  | `serde` | `frame-core`, `frame-ipc`, `frame-transport` | Derive serialization for config, status, transport stats, and IPC envelopes | Standard typed (de)serialization; listed in the specification |
+  | `serde_json` | `frame-ipc`, `frame-core` and `frame-transport` tests | JSON IPC payloads and JSON serialization tests | IPC wire format is JSON; listed in the specification |
   | `toml` | `frame-core` | TOML configuration parsing | Human-readable configuration format chosen by the specification |
-  | `thiserror` | `frame-core`, `frame-native`, `frame-ipc` | Typed error enums | Explicit, descriptive errors without ad-hoc strings |
-  | `tracing` | `frame-core` | Structured log events | Structured diagnostics listed in the specification |
+  | `thiserror` | `frame-core`, `frame-native`, `frame-ipc`, `frame-transport` | Typed error enums | Explicit, descriptive errors without ad-hoc strings |
+  | `tracing` | `frame-core`, `frame-transport` | Structured log events | Structured diagnostics listed in the specification |
   | `tracing-subscriber` | `frame-core` | Log output to stderr | Standard `tracing` subscriber |
+  | `rsrt` | `frame-transport` | Pure-Rust SRT caller/listener in live mode | Only SRT backend in M3; MIT OR Apache-2.0; interops with libsrt 1.4.4; avoids native libsrt, GStreamer, and OS package dependencies; IPv4-only limitation is documented |
+  | `tokio` | `frame-transport` | Async runtime, timers, and integration test runtime | Required by `rsrt`; used for connection I/O, connect timeouts, reconnect backoff, and network tests. Features are limited to `macros`, `rt`, `rt-multi-thread`, `sync`, and `time` |
   | `clap` | `frame-runtime` | Command-line flags | Reliable, validated CLI parsing |
   | `cc` (build only) | `frame-native` | Compile the C++ component with the platform compiler | Standard cross-platform build helper for a small C ABI library; avoids OS-specific build scripts |
 
-  `tokio`, `tokio-util`, and `anyhow` are deliberately not added yet: the
-  current code is synchronous and uses typed errors. Add them only when a
-  milestone needs them.
-- **Communication interfaces:** in-process Rust library APIs; the C ABI in
-  `native/cpp/include/frame_native.h` for the C++ component; JSON Lines IPC v1
-  for the optional Go helper; matching JSON contract types for the future
-  TypeScript frontend.
+  `tokio-util` and `anyhow` are not added: typed errors are used throughout and
+  `tokio` itself is present only because `rsrt` requires it.
+- **Communication interfaces:** in-process Rust library APIs; the transport-
+  neutral listener/connection API in `frame-transport` (SRT backend) for network
+  media; the C ABI in `native/cpp/include/frame_native.h` for the C++ component;
+  JSON Lines IPC v1 for the optional Go helper; matching JSON contract types for
+  the future TypeScript frontend.
 - **Build requirements:** Rust 1.98.1 with `rustfmt` and `clippy`; a C++17
-  compiler (Apple clang, GCC, or MSVC) for `frame-native`. Go 1.27+ is needed
-  only for the optional Go helper test, Node.js 24+ only for the TypeScript
-  contract test. GStreamer development libraries will be needed from the media
-  engine milestones; no OS packages are installed by this repository.
+  compiler (Apple clang, GCC, or MSVC) for `frame-native`. The SRT transport
+  uses pure-Rust `rsrt`, so libsrt is not required. Go 1.27+ is needed only for
+  the optional Go helper test, Node.js 24+ only for the TypeScript contract
+  test, and FFmpeg with libsrt only for the ignored interoperability tests.
+  GStreamer development libraries will be needed from the media engine
+  milestones; no OS packages are installed by this repository.
 - **Failure behavior:** invalid configuration returns a typed `ConfigError`
   naming the field; invalid lifecycle transitions return `RuntimeError`
   (`already running` or `not running`); logging initialization returns
   `LoggingError`; native boundary failures return `NativeError` (ABI mismatch,
   null handle, invalid backend name); IPC failures return `IpcError` (spawn, I/O,
-  closed pipe, JSON, protocol, remote error, helper exit). No media or network
-  failure policy exists yet.
-- **Platform compatibility:** Rust code is portable; pure-Rust crates forbid
+  closed pipe, JSON, protocol, remote error, helper exit); transport failures
+  return `TransportError` (invalid settings, IPv6 unsupported, bind, connect
+  timeout, peer rejection, connect failure, closed, I/O, oversized payload,
+  exhausted reconnect attempts) and update `ConnectionState`. Media pipeline
+  failure policy arrives in M4.
+- **Platform compatibility:** pure-Rust crates are portable and forbid
   `unsafe`; only `frame-native` contains unsafe FFI blocks with `// SAFETY:`
-  comments. CI runs format, Clippy, build, and tests on Linux, macOS, and
-  Windows, including Go and Node contract checks.
+  comments. SRT uses pure-Rust `rsrt` + `tokio` and runs loopback integration
+  tests on Linux, macOS, and Windows in CI. CI also runs Go and Node contract
+  checks. Real media pipeline platform validation arrives with M4 and M10.
 
 ## C++ — native integrations
 

@@ -1,0 +1,21 @@
+[package]
+name = "frame-transport"
+description = "Transport abstraction and SRT implementation for FRAME."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+frame-core = { path = "../frame-core" }
+rsrt = "0.4"
+serde.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

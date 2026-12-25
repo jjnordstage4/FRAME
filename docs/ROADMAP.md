@@ -1,8 +1,8 @@
 # FRAME Roadmap
 
 Milestones are implemented one at a time. Each milestone must compile, pass
-tests, and be documented before the next starts. Completed through M2. M3 has not
-started and needs user authorization.
+tests, and be documented before the next starts. Completed through M3. M4 has
+not started and needs user authorization.
 
 ## Status
 
@@ -11,7 +11,7 @@ started and needs user authorization.
 | M0 | Repository foundation | Done (2026-12-24) |
 | M1 | Shared Rust runtime | Foundation done (2026-12-24) |
 | M2 | Language integration foundations | Done (2026-12-24) |
-| M3 | SRT transport | Not started |
+| M3 | SRT transport | Done (2026-12-24) |
 | M4 | Receiver MVP | Not started |
 | M5 | Sender MVP | Not started |
 | M6 | Recording and forwarding | Not started |
@@ -65,13 +65,36 @@ Done in `frame-core` and `frame-runtime`:
 - ADR 0002 records the integration decisions. CI runs Rust, Go, and Node checks
   on Linux, macOS, and Windows.
 
-Not implemented yet: GStreamer pipelines, capture, encoding, SRT sockets,
-runtime IPC transport, GUI.
+At the end of M2, GStreamer pipelines, capture, encoding, SRT sockets, runtime
+IPC transport, and the GUI were not implemented.
 
-## M3 — SRT transport (not started)
+## M3 — SRT transport (done)
 
-SRT listener and caller, connection lifecycle, reconnection, errors, statistics,
-integration tests with real network connections.
+- Added `crates/frame-transport` with a transport-neutral API
+  (`TransportSettings`, `TransportListener`, `TransportConnection`,
+  `ConnectionState`, `ReconnectPolicy`, `TransportStats`, `TransportError`)
+  and a pure-Rust SRT backend (`rsrt`) so M3 needs no libsrt, GStreamer, or
+  native dependencies.
+- Implemented SRT listener bind/accept and caller connect with configurable
+  IPv4 address, port, latency, connect timeout, peer idle timeout, and
+  reconnect strategy (exponential backoff, bounded attempts, `0` unlimited).
+- Implemented lifecycle states, graceful close/shutdown, disconnect detection,
+  typed error reporting, payload-size validation, and SRT statistics.
+- Extended `frame-core` transport configuration with validated
+  `connect_timeout_ms`, `peer_idle_timeout_ms`, `reconnect_initial_ms`,
+  `reconnect_max_ms`, and `reconnect_max_attempts` settings and tests.
+- Added real loopback SRT integration tests covering bidirectional 1316-byte
+  payload flow with statistics, connect timeout, retries until a listener
+  starts, reconnect after peer close, retry exhaustion, bind failure, and role
+  mismatch. Locally verified MPEG-TS streaming against FFmpeg/libsrt in both
+  directions with ignored tests.
+- Known M3 limitations: SRT is IPv4-only and unencrypted (no passphrase or
+  stream ID yet); transport is not yet wired into `frame-runtime` or media
+  pipelines; caller reconnect after a drop is invoked by caller code.
+- ADR 0003 records the transport implementation decision.
+
+Not implemented at the end of M3: media pipelines, runtime SRT wiring, runtime
+IPC transport, GUI.
 
 ## M4 — Receiver MVP (not started)
 

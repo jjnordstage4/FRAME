@@ -6,10 +6,11 @@ records, and forwards media over a network. Sender, Receiver, Combined, and
 Headless modes are parts of the same application and share one runtime and one
 media engine.
 
-**Status: M0, foundational M1, and M2 complete.** The repository has the runtime
-foundation and verified cross-language integration foundations. Media
-pipelines, SRT transport, native capture, hardware acceleration, IPC transport,
-and the Tauri interface are not implemented yet.
+**Status: M0, foundational M1, M2, and M3 complete.** The repository has the
+runtime foundation, verified cross-language integration foundations, and a
+GUI-independent SRT transport library. Media pipelines, runtime integration of
+the transport, native capture, hardware acceleration, IPC transport, and the
+Tauri interface are not implemented yet.
 
 ## Architecture at a glance
 
@@ -17,8 +18,8 @@ and the Tauri interface are not implemented yet.
 | --- | --- | --- | --- |
 | Desktop interface | Tauri + TypeScript | UI; sends commands to the runtime | Contract types + Node test only (UI is M9) |
 | Application runtime | Rust | Lifecycle, configuration, state, IPC, media orchestration | M1 foundation present |
-| Media engine | GStreamer | Capture, encode/decode, demux/mux, sync, output | Not started (M2+) |
-| Transport | SRT first, behind an abstraction | Network media transport | Not started (M3) |
+| Media engine | GStreamer | Capture, encode/decode, demux/mux, sync, output | Not started (M4+) |
+| Transport | SRT first, behind an abstraction | Network media transport | SRT caller/listener library + loopback tests (`frame-transport`, M3); not yet wired to media pipelines |
 | Platform integrations | C++ / native APIs | Capture and hardware acceleration | Minimal C ABI foundation (`native/cpp`, `frame-native`) |
 | Supporting services | Go, Python | Optional network tools, tests, benchmarks | Optional Go `frame-netprobe` helper exists |
 
@@ -39,7 +40,8 @@ FRAME/
 ├── crates/
 │   ├── frame-core/            Shared runtime library (M1)
 │   ├── frame-native/          Safe Rust wrapper + build script for native/cpp (M2)
-│   └── frame-ipc/             Versioned IPC schema + optional Go client (M2)
+│   ├── frame-ipc/             Versioned IPC schema + optional Go client (M2)
+│   └── frame-transport/       Transport abstraction + pure-Rust SRT backend (M3)
 ├── runtime/
 │   └── rust/                  GUI-independent runtime binary (frame-runtime)
 ├── services/
@@ -56,7 +58,8 @@ FRAME/
 │   ├── SECURITY.md
 │   └── ADR/
 │       ├── 0001-unified-runtime-and-language-boundaries.md
-│       └── 0002-cross-language-integration-foundations.md
+│       ├── 0002-cross-language-integration-foundations.md
+│       └── 0003-srt-transport-implementation.md
 └── .github/workflows/ci.yml   Format, lint, build, and tests on Linux, macOS, Windows
 ```
 
@@ -95,8 +98,50 @@ directories from the long-term plan are not created in advance.
 - `frame-runtime` probes the native component at startup and prints its backend
   name and ABI version alongside runtime status and capabilities.
 
-Not implemented yet: any media pipeline, capture, encoding, decoding, SRT
-networking, runtime IPC transport, recording, hardware acceleration, or GUI.
+### M3 — SRT transport
+
+- New crate `crates/frame-transport` with a transport-neutral API:
+  `TransportSettings`, `TransportListener`, and `TransportConnection`, plus
+  shared `ConnectionState`, `ReconnectPolicy`, `TransportStats`, and typed
+  `TransportError` values. SRT is the first backend; later transports add
+  variants without renaming the application-facing API.
+- SRT backend on the pure-Rust `rsrt` crate (no libsrt, GStreamer, or native
+  library in M3): listener `bind`/`accept`, caller `connect` and
+  `connect_with_reconnect`, configurable latency, connect timeout, peer idle
+  timeout, IPv4 address, and port.
+- Connection lifecycle states (`connected`, `disconnected`, `failed`),
+  graceful close that sends SRT `SHUTDOWN`, clean end-of-stream handling, and
+  structured logs for connect, accept, reconnect, and receive failures.
+- Reconnection strategy: exponential backoff
+  `min(initial * 2^(attempt - 1), max)` with a bounded attempt count (`0`
+  means unlimited). `connect_with_reconnect` reports how many attempts were
+  used; after an established connection drops, calling it again reconnects.
+- Typed errors: invalid settings, unsupported address family (IPv6),
+  bind failure, connect timeout, peer rejection, connect failure, closed
+  connection, transport I/O, payload too large, and exhausted reconnect
+  attempts.
+- Statistics snapshot from SRT: packets and bytes sent/received,
+  retransmissions, sender/receiver drops, packet loss, RTT, RTT variance, RTT
+  sampled flag, and negotiated TSBPD latency.
+- Validation: new `[transport]` keys for connect timeout, peer idle timeout,
+  reconnect initial/max backoff, and reconnect max attempts. Payloads larger
+  than the SRT maximum (1456 bytes with the default MSS of 1500) are rejected
+  before sending; caller port `0` is rejected; listeners may use `0` only
+  through the library for an ephemeral test port.
+- Integration tests use real loopback SRT connections: 20 payloads of 1316
+  bytes in each direction with byte-for-byte checks and statistics, connect
+  timeout, retry until a listener starts, reconnect after the peer closes,
+  retry exhaustion, bind failure, and role mismatch. Optional ignored tests
+  exchange real MPEG-TS video with FFmpeg/libsrt in both directions.
+- Limitations: the SRT backend supports IPv4 only and currently sends
+  unencrypted SRT without passphrase or stream ID configuration. It is not
+  yet connected to `frame-runtime`, media pipelines, or IPC; reconnect after a
+  drop is a caller action until the pipeline supervision milestones wire it
+  in.
+
+Not implemented yet: any media pipeline, capture, encoding, decoding, runtime
+integration of the SRT transport, runtime IPC transport, recording, hardware
+acceleration, or GUI.
 
 ## Requirements (current)
 
@@ -105,7 +150,10 @@ networking, runtime IPC transport, recording, hardware acceleration, or GUI.
 - A C++17 compiler (Apple clang, GCC, or MSVC) to build the native component.
 - Optional: Go 1.27+ to build and test the optional `frame-netprobe` helper.
 - Optional: Node.js 24+ to run the TypeScript contract test.
-- GStreamer is not needed yet; it arrives with the media engine milestones.
+- Optional: FFmpeg built with libsrt to run the ignored SRT interoperability
+  tests (`FRAME_FFMPEG=/path/to/ffmpeg`).
+- The M3 SRT transport uses the pure-Rust `rsrt` crate. GStreamer and libsrt
+  are not needed yet; GStreamer arrives with the media engine milestones.
 
 ## Build, test, and lint
 
@@ -122,6 +170,9 @@ cargo test --workspace                 # includes the Rust/Go test when Go is fo
 
 # TypeScript contract test (Node.js 24+)
 node --test apps/desktop/test/contract.test.ts
+
+# Optional FFmpeg/libsrt interoperability tests (ignored by default)
+FRAME_FFMPEG=/path/to/ffmpeg cargo test -p frame-transport --test srt -- --ignored
 ```
 
 The Rust/Go integration test looks for `go` on `PATH` and skips with a message
@@ -141,9 +192,10 @@ cargo run -p frame-runtime -- --mode receiver
 cargo run -p frame-runtime -- --mode combined --headless
 ```
 
-The M1/M2 runtime does not listen on the network or process media. It prints
-its mode, state, native backend/ABI, and capability skeleton so later milestones
-can build on one shared runtime.
+The `frame-runtime` binary does not listen on the network or process media yet.
+It prints its mode, state, native backend/ABI, and capability skeleton so later
+milestones can build on one shared runtime. The M3 SRT transport is a library
+(`frame-transport`) and is not wired into runtime modes yet.
 
 ## Configuration
 
@@ -165,6 +217,11 @@ role = "listener"
 address = "0.0.0.0"
 port = 9000
 latency_ms = 120
+connect_timeout_ms = 3000
+peer_idle_timeout_ms = 5000
+reconnect_initial_ms = 500
+reconnect_max_ms = 8000
+reconnect_max_attempts = 5
 
 [video]
 width = 1280
@@ -198,6 +255,7 @@ The full validation reference is in
 - [docs/SECURITY.md](docs/SECURITY.md) — security requirements and current status
 - [docs/ADR/0001-unified-runtime-and-language-boundaries.md](docs/ADR/0001-unified-runtime-and-language-boundaries.md)
 - [docs/ADR/0002-cross-language-integration-foundations.md](docs/ADR/0002-cross-language-integration-foundations.md)
+- [docs/ADR/0003-srt-transport-implementation.md](docs/ADR/0003-srt-transport-implementation.md)
 - [AGENTS.md](AGENTS.md) — mandatory rules for agents working in FRAME
 
 ## License

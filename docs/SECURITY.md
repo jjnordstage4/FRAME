@@ -15,16 +15,33 @@ features need dedicated tests.
 - Keep dependencies updated and audit native unsafe code.
 - Use secure defaults.
 
-## Current status (M2)
+## Current status (M3)
 
-- No network listening sockets, media parsing, recording, runtime IPC transport,
-  or credential storage exist yet.
+- SRT transport now opens UDP sockets through `frame-transport`: a listener
+  binds the configured address/port (or an ephemeral port in library tests),
+  and a caller connects only to the configured remote IPv4 address/port. No
+  media parsing, recording, runtime IPC transport, or credential storage
+  exists yet, and the transport is not wired into `frame-runtime`.
+- **SRT traffic is currently unencrypted.** No passphrase, key management,
+  stream ID, or listener access control exists. Any peer that can reach the
+  listener port can complete the SRT handshake. Do not send sensitive media
+  over untrusted networks until encryption and authentication are added.
+- Transport input validation: `frame-core` bounds latency, port, connect
+  timeout, peer idle timeout, reconnect backoff, and reconnect attempts.
+  `frame-transport` validates settings again, rejects a caller port of 0 and
+  IPv6 with typed errors, and rejects payloads larger than the maximum SRT
+  payload (1456 bytes with the default MSS of 1500) before sending.
+- Bounded failure handling: connect attempts have a handshake timeout, idle
+  connections close after the peer idle timeout, reconnect delays are capped,
+  and reconnect attempts are bounded unless explicitly configured unlimited
+  (`0`). Connection logs include addresses, states, counts, and errors; they
+  never include payload content.
 - Pure-Rust crates forbid `unsafe` (`#![forbid(unsafe_code)]` in `frame-core`,
-  `frame-ipc`, and `frame-runtime`). The only unsafe code is the minimal FFI
-  boundary in `crates/frame-native`: extern declarations, pointer checks, and
-  handle destruction. Every unsafe block has a `// SAFETY:` comment, enforced by
-  `clippy::undocumented_unsafe_blocks = "deny"` and
-  `unsafe_op_in_unsafe_fn = "deny"`.
+  `frame-ipc`, `frame-transport`, and `frame-runtime`). The only unsafe code is
+  the minimal FFI boundary in `crates/frame-native`: extern declarations,
+  pointer checks, and handle destruction. Every unsafe block has a `// SAFETY:`
+  comment, enforced by `clippy::undocumented_unsafe_blocks = "deny"` and
+  `unsafe_op_in_unsafe_fn = "deny".
 - The C++ component in `native/cpp` exposes C ABI v1 only: opaque handle,
   versioned interface, `NULL`/zero error returns, no exceptions across the
   boundary, and ownership rules documented in `frame_native.h`. The Rust wrapper
@@ -49,9 +66,10 @@ features need dedicated tests.
 
 ## Known limitations
 
-There are no media or network-facing security-sensitive features to test yet.
-SRT, media parsing, runtime IPC transport and permissions, recording paths, and
-credential handling will add their own tests and threat notes in their
-milestones. `frame-netprobe` performs outbound TCP checks by design; it must
-stay a local, optional diagnostic helper and must never be exposed as a network
-service without authentication and rate limits.
+SRT is IPv4-only and unencrypted, with no passphrase or access control yet;
+loopback tests cover functional behavior, not hostile-network hardening. Media
+parsing, runtime IPC transport and permissions, recording paths, and credential
+handling will add their own tests and threat notes in their milestones.
+`frame-netprobe` performs outbound TCP checks by design; it must stay a local,
+optional diagnostic helper and must never be exposed as a network service
+without authentication and rate limits.
