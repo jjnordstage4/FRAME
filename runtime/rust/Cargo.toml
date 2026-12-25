@@ -1,0 +1,18 @@
+[package]
+name = "frame-runtime"
+description = "GUI-independent FRAME runtime entry point (M1 foundation)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "frame-runtime"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+frame-core = { path = "../../crates/frame-core" }
+
+[lints]
+workspace = true
